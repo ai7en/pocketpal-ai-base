@@ -1,6 +1,7 @@
 // Navigation route names
 export const ROUTES = {
   // Main app routes
+  GAME_MASTER: 'GameMaster',
   CHAT: 'Chat',
   MODELS: 'Models',
   PALS: 'Pals (experimental)',

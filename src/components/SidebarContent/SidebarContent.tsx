@@ -549,6 +549,12 @@ export const SidebarContent: React.FC<DrawerContentComponentProps> = observer(
         <View>
           <Drawer.Section showDivider={false}>
             <Drawer.Item
+              label="Мастер игры"
+              icon={() => <PalIcon stroke={theme.colors.primary} />}
+              onPress={() => navigateTo(ROUTES.GAME_MASTER)}
+              style={styles.menuDrawerItem}
+            />
+            <Drawer.Item
               label={l10n.components.sidebarContent.menuItems.chat}
               icon={() => <ChatIcon stroke={theme.colors.primary} />}
               onPress={() => navigateTo(ROUTES.CHAT)}

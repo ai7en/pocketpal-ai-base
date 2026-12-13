@@ -1,0 +1,43 @@
+import React from 'react';
+import {Alert, ScrollView} from 'react-native';
+import {observer} from 'mobx-react';
+
+import {DIFFICULTIES, LOYALTIES} from '../core/rules';
+import type {Game} from '../core/types';
+import {dndStore} from '../store';
+import {Body, Button, Card, s, Title} from './components';
+
+export const StatsTab = observer(({game}: {game: Game}) => (
+  <ScrollView contentContainerStyle={s.page}>
+    <Card>
+      <Title>{game.title}</Title>
+      <Body>Ход {game.turn} · мест открыто: {game.places.length}</Body>
+      <Body muted small>
+        Сложность: {DIFFICULTIES[game.difficulty].name} · мастер: {LOYALTIES[game.loyalty].name}
+      </Body>
+    </Card>
+    {game.heroes.map(h => (
+      <Card key={h.id}>
+        <Body bold>{h.name}</Body>
+        <Body small>Бросков {h.stats.rolls}, успехов {h.stats.successes}</Body>
+        <Body small>Критических удач {h.stats.crits}, провалов {h.stats.fumbles}</Body>
+        <Body small>Получено урона {h.stats.damageTaken}, восстановлено {h.stats.healed}</Body>
+      </Card>
+    ))}
+    {!!game.facts.length && (
+      <Card>
+        <Title>Что помнит мастер</Title>
+        {game.facts.map(f => <Body key={f} small>{f}</Body>)}
+      </Card>
+    )}
+    <Button
+      label="Закончить игру"
+      onPress={() =>
+        Alert.alert('Закончить игру?', 'Герои сохранятся, журнал этой партии будет удалён.', [
+          {text: 'Отмена', style: 'cancel'},
+          {text: 'Закончить', style: 'destructive', onPress: () => dndStore.finish()},
+        ])
+      }
+    />
+  </ScrollView>
+));

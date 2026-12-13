@@ -1,0 +1,71 @@
+export type Ability = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+export type Difficulty = 'story' | 'normal' | 'hard' | 'deadly';
+export type Loyalty = 'kind' | 'fair' | 'strict';
+
+export interface Hero {
+  id: string;
+  name: string;
+  player: string;
+  race: string;
+  heroClass: string;
+  level: number;
+  xp: number;
+  abilities: Record<Ability, number>;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  backstory: string;
+  items: string[];
+  portrait: number;
+  photoUri?: string;
+  stats: HeroStats;
+}
+
+export interface HeroStats {
+  rolls: number;
+  successes: number;
+  crits: number;
+  fumbles: number;
+  damageTaken: number;
+  healed: number;
+}
+
+export interface LogEntry {
+  id: number;
+  kind: 'gm' | 'say' | 'player' | 'system';
+  speaker: string;
+  text: string;
+}
+
+export interface Check {
+  heroId: string;
+  ability: Ability;
+  dc: number;
+  reason: string;
+}
+
+export interface Place {
+  name: string;
+  from?: string;
+}
+
+export interface Game {
+  title: string;
+  difficulty: Difficulty;
+  loyalty: Loyalty;
+  heroes: Hero[];
+  activeHero: number;
+  turn: number;
+  /** A player has moved and the master has not finished answering. */
+  acted: boolean;
+  log: LogEntry[];
+  nextId: number;
+  pending: Check | null;
+  places: Place[];
+  location: string;
+  facts: string[];
+  summary: string;
+  summarizedUpTo: number;
+  story: string[];
+  storyPos: number;
+}

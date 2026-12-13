@@ -60,6 +60,7 @@ import {
   DevToolsScreen,
 } from './src/screens';
 import PalsScreen from './src/screens/PalsScreen';
+import {GameMasterScreen} from './src/dnd/ui/GameMasterScreen';
 import {OnboardingStack} from './src/screens/OnboardingScreens';
 
 // Check if app is in debug mode
@@ -157,6 +158,11 @@ const App = observer(() => {
                           drawerContent={props => (
                             <SidebarContent {...props} />
                           )}>
+                          <Drawer.Screen
+                            name={ROUTES.GAME_MASTER}
+                            component={gestureHandlerRootHOC(GameMasterScreen)}
+                            options={{headerShown: false}}
+                          />
                           <Drawer.Screen
                             name={ROUTES.CHAT}
                             component={gestureHandlerRootHOC(ChatScreen)}
