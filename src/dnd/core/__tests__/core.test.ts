@@ -81,5 +81,10 @@ describe('dnd core', () => {
     expect(prompt.system.length + prompt.user.length).toBeLessThan((4096 - 500) * 2.5);
     expect(prompt.user.includes('Ход номер 199')).toBe(true);
     expect(forgotten(game, prompt.oldestId).length).toBeGreaterThan(0);
+
+    // The next turn starts its log at the same place, so the engine can reuse it.
+    const later = buildPrompt(addEntry(game, 'gm', 'Мастер', 'Тихо.'), 'Продолжи.', 4096);
+    const reused = prompt.user.indexOf('\n\nГЕРОИ:');
+    expect(later.user.slice(0, reused)).toBe(prompt.user.slice(0, reused));
   });
 });

@@ -27,19 +27,24 @@ class DndStore {
   busy = false;
   streaming = '';
   error = '';
+  /** How fast the last reply was written, for the statistics screen. */
+  speed = '';
 
   private saving: Promise<void> = Promise.resolve();
   /** Grows when the game is replaced or stopped, so late replies are dropped. */
   private session = 0;
+  /** Grows only when a game starts or ends; a late summary checks it. */
+  private epoch = 0;
   private lease: {abort(): void} | null = null;
 
   constructor() {
-    makeAutoObservable<DndStore, 'saving' | 'session' | 'lease'>(this, {
+    makeAutoObservable<DndStore, 'saving' | 'session' | 'epoch' | 'lease'>(this, {
       game: observable.ref,
       heroes: observable.ref,
       story: observable.ref,
       saving: false,
       session: false,
+      epoch: false,
       lease: false,
     });
   }
@@ -141,6 +146,7 @@ class DndStore {
       return;
     }
     this.session++;
+    this.epoch++;
     this.game = newGame(this.title, this.difficulty, this.loyalty, this.heroes, this.story);
     this.error = '';
     this.save();
@@ -149,6 +155,7 @@ class DndStore {
 
   finish(): void {
     this.stop();
+    this.epoch++;
     if (this.game) {
       this.heroes = this.game.heroes;
       this.game = null;
@@ -236,6 +243,14 @@ class DndStore {
           onText?.(partial);
         },
       );
+      const t = result.timings;
+      if (onText && t?.predicted_per_second) {
+        const seconds = ((t.prompt_ms ?? 0) + (t.predicted_ms ?? 0)) / 1000;
+        runInAction(() => {
+          const reused = t.cache_n === undefined ? '' : `, повторно использовано ${t.cache_n} токенов`;
+          this.speed = `${t.predicted_per_second!.toFixed(1)} ток/с, ответ за ${Math.round(seconds)} с${reused}`;
+        });
+      }
       return result.content || result.text;
     } finally {
       lease.signal.removeEventListener('abort', abort);
@@ -288,7 +303,10 @@ class DndStore {
       if (this.voiceOn) {
         speakEntries(next.log.slice(before));
       }
-      await this.summarize(session, prompt.oldestId);
+      // The player can type while the older turns are being retold.
+      this.summarize(prompt.oldestId).catch(error =>
+        console.warn('[dnd] could not summarise', error),
+      );
     } catch (error) {
       if (session === this.session) {
         runInAction(() => {
@@ -306,7 +324,8 @@ class DndStore {
   }
 
   /** Folds entries that no longer fit the context into the running summary. */
-  private async summarize(session: number, oldestId: number): Promise<void> {
+  private async summarize(oldestId: number): Promise<void> {
+    const epoch = this.epoch;
     const game = this.game;
     if (!game) {
       return;
@@ -320,7 +339,7 @@ class DndStore {
       summaryPrompt(game, lost),
       300,
     );
-    if (session === this.session && this.game && summary) {
+    if (epoch === this.epoch && this.game && summary) {
       runInAction(() => {
         this.game = {
           ...this.game!,

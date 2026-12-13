@@ -12,6 +12,7 @@ export const StatsTab = observer(({game}: {game: Game}) => (
     <Card>
       <Title>{game.title}</Title>
       <Body>Ход {game.turn} · мест открыто: {game.places.length}</Body>
+      {!!dndStore.speed && <Body muted small>Скорость: {dndStore.speed}</Body>}
       <Body muted small>
         Сложность: {DIFFICULTIES[game.difficulty].name} · мастер: {LOYALTIES[game.loyalty].name}
       </Body>

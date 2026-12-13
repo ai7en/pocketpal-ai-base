@@ -44,9 +44,16 @@ export interface Prompt {
   oldestId: number;
 }
 
+/** The oldest log entry moves in steps of this size, not every turn. */
+const TRIM_STEP = 8;
+
 /**
  * The model has no memory of its own: every turn gets the sheets, the facts,
  * the summary, a piece of the story and as much recent log as fits.
+ *
+ * The order matters for speed. The engine reuses the work done on a prompt up
+ * to the first changed character, so what rarely changes goes first, the log
+ * (which only grows) next, and what changes every turn last.
  */
 export const buildPrompt = (game: Game, task: string, contextTokens: number): Prompt => {
   const system = systemPrompt(game);
@@ -58,30 +65,41 @@ export const buildPrompt = (game: Game, task: string, contextTokens: number): Pr
     const room = Math.max(400, Math.floor(budget * 0.3));
     head.push(`СЮЖЕТ (знаешь только ты):\n${`${chunk} ${following}`.slice(0, room)}`);
   }
-  head.push(`ГЕРОИ:\n${party(game)}`);
-  if (game.location) {
-    head.push(`СЕЙЧАС: ${game.location}`);
-  }
-  if (game.facts.length) {
-    head.push(`ПОМНИ:\n- ${game.facts.join('\n- ')}`);
-  }
   if (game.summary) {
     head.push(`РАНЕЕ:\n${game.summary}`);
   }
-  const fixed = head.join('\n\n');
+  const tail: string[] = [`ГЕРОИ:\n${party(game)}`];
+  if (game.facts.length) {
+    tail.push(`ПОМНИ:\n- ${game.facts.join('\n- ')}`);
+  }
+  if (game.location) {
+    tail.push(`СЕЙЧАС: ${game.location}`);
+  }
+  const fixed = [...head, ...tail].join('\n\n');
   let left = budget - system.length - fixed.length - task.length - 40;
-  const recent: string[] = [];
-  let oldestId = game.nextId;
-  for (let i = game.log.length - 1; i >= 0; i--) {
-    const text = line(game.log[i]);
-    if (text.length + 1 > left && recent.length >= 2) {
+
+  let start = game.log.length;
+  while (start > 0) {
+    const size = line(game.log[start - 1]).length + 1;
+    if (size > left && game.log.length - start >= 2) {
       break;
     }
-    recent.unshift(text.slice(-Math.max(200, left)));
-    oldestId = game.log[i].id;
-    left -= text.length + 1;
+    left -= size;
+    start--;
   }
-  const user = [fixed, recent.length ? `ПОСЛЕДНИЕ СОБЫТИЯ:\n${recent.join('\n')}` : '', task]
+  if (start > 0) {
+    const stepped = Math.ceil(start / TRIM_STEP) * TRIM_STEP;
+    start = Math.min(stepped, Math.max(start, game.log.length - 2));
+  }
+  const recent = game.log.slice(start).map(e => line(e).slice(-Math.max(200, budget / 3)));
+  const oldestId = game.log[start]?.id ?? game.nextId;
+
+  const user = [
+    ...head,
+    recent.length ? `ПОСЛЕДНИЕ СОБЫТИЯ:\n${recent.join('\n')}` : '',
+    ...tail,
+    task,
+  ]
     .filter(Boolean)
     .join('\n\n');
   return {system, user, oldestId};
