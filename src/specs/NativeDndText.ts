@@ -7,7 +7,7 @@ export interface Spec extends TurboModule {
 
 const NativeDndText: Spec | null =
   Platform.OS === 'android'
-    ? TurboModuleRegistry.get<Spec>('DndTextModule')
+    ? (TurboModuleRegistry.get<Spec>('DndTextModule') ?? null)
     : null;
 
 export default NativeDndText;

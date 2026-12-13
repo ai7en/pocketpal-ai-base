@@ -1,5 +1,11 @@
 import React, {useRef, useState} from 'react';
-import {Pressable, ScrollView, Text, View} from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 import {observer} from 'mobx-react';
 
 import {useVoiceCapture} from '../../hooks/useVoiceCapture';
@@ -88,7 +94,7 @@ const RollPanel = observer(({game}: {game: Game}) => {
 
 export const GameTab = observer(({game}: {game: Game}) => {
   const [text, setText] = useState('');
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const voice = useVoiceCapture({
     onTranscript: spoken => setText(old => `${old} ${spoken}`.trim()),
   });
