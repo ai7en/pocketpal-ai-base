@@ -9,6 +9,7 @@ import {importStory} from '../importStory';
 import {dndStore} from '../store';
 import {Body, Button, Card, Chips, Field, s, Title} from './components';
 import {HeroCard} from './HeroCard';
+import {ModelCard} from './ModelCard';
 import {THEMES, ThemeId} from './theme';
 
 const toOptions = (record: Record<string, {name: string}>) =>
@@ -46,6 +47,7 @@ export const SetupScreen = observer(() => {
 
   return (
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+      <ModelCard />
       <Card>
         <Title>Приключение</Title>
         <Body muted small>
