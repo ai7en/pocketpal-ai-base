@@ -1,0 +1,84 @@
+name: DnD Master APK
+
+on:
+  push:
+    branches: [dnd-master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      ORG_GRADLE_PROJECT_rnllamaBuildFromSource: 'true'
+      APP_ID: com.ai7en.dndmaster
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Maximize build space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.0'
+          cache: 'yarn'
+
+      - run: npm install -g yarn
+      - run: yarn install --frozen-lockfile
+
+      - name: Restore enriched-markdown native assets
+        run: INIT_CWD="$GITHUB_WORKSPACE" node node_modules/react-native-enriched-markdown/postinstall.mjs
+
+      - name: Type check
+        run: yarn typecheck
+
+      - name: Game tests
+        run: yarn jest src/dnd --coverage=false
+
+      - name: Choose llama.rn variants
+        run: echo "ORG_GRADLE_PROJECT_rnllamaVariants=$(node scripts/verify-android-payload.js --print-variants)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - uses: ./.github/actions/setup-hexagon-sdk
+      - uses: ./.github/actions/setup-ccache
+
+      # Firebase, PalsHub and Google sign-in are not used by the game; the
+      # build only needs these files to exist.
+      - name: Create placeholder config
+        run: |
+          cat > android/app/google-services.json << EOL
+          {"project_info":{"project_number":"000000000000","project_id":"dummy","storage_bucket":"dummy.appspot.com"},
+           "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000",
+           "android_client_info":{"package_name":"$APP_ID"}},"api_key":[{"current_key":"dummy"}]}]}
+          EOL
+          cat > .env << 'EOL'
+          FIREBASE_FUNCTIONS_URL=https://dummy.invalid
+          SUPABASE_URL=https://dummy.invalid
+          SUPABASE_ANON_KEY=dummy
+          PALSHUB_API_BASE_URL=https://dummy.invalid
+          APP_URL=pocketpal://app
+          ENABLE_PALSHUB_INTEGRATION=false
+          ENABLE_AUTHENTICATION=false
+          ENABLE_OFFLINE_MODE=true
+          GOOGLE_IOS_CLIENT_ID=dummy.apps.googleusercontent.com
+          GOOGLE_WEB_CLIENT_ID=dummy.apps.googleusercontent.com
+          EOL
+
+      # Signed with the repository's debug key, so a new build installs over
+      # the old one. Not suitable for publishing in a store.
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleProdRelease -PappId="$APP_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnd-master-apk
+          path: android/app/build/outputs/apk/prod/release/*.apk
+          if-no-files-found: error
