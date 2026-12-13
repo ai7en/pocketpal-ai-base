@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: dnd-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -26,16 +30,20 @@ jobs:
           cache: 'yarn'
 
       - run: npm install -g yarn
-      - run: yarn install --frozen-lockfile
+      - name: Install packages
+        shell: bash
+        run: yarn install --frozen-lockfile 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Restore enriched-markdown native assets
         run: INIT_CWD="$GITHUB_WORKSPACE" node node_modules/react-native-enriched-markdown/postinstall.mjs
 
       - name: Type check
-        run: yarn typecheck
+        shell: bash
+        run: yarn typecheck 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Game tests
-        run: yarn jest src/dnd --coverage=false
+        shell: bash
+        run: yarn jest src/dnd --coverage=false 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Choose llama.rn variants
         run: echo "ORG_GRADLE_PROJECT_rnllamaVariants=$(node scripts/verify-android-payload.js --print-variants)" >> "$GITHUB_ENV"
@@ -75,10 +83,24 @@ jobs:
       # the old one. Not suitable for publishing in a store.
       - name: Build APK
         working-directory: android
-        run: ./gradlew assembleProdRelease -PappId="$APP_ID"
+        shell: bash
+        run: ./gradlew assembleProdRelease -PappId="$APP_ID" 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - uses: actions/upload-artifact@v4
         with:
           name: dnd-master-apk
           path: android/app/build/outputs/apk/prod/release/*.apk
           if-no-files-found: error
+
+      # Puts the end of the failed step's output on the run as an annotation,
+      # so the reason can be read without downloading the whole log.
+      - name: Report the error
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/build.log" ] || exit 0
+          text=$( { grep -nE "error TS|^e: |error:|FAILURE|What went wrong|Execution failed|✕|●" "$RUNNER_TEMP/build.log" | head -40; echo "--- tail"; tail -n 30 "$RUNNER_TEMP/build.log"; } | cut -c1-300 | head -c 30000 )
+          text=${text//'%'/'%25'}
+          text=${text//$'\r'/'%0D'}
+          text=${text//$'\n'/'%0A'}
+          echo "::error title=Build log::$text"
