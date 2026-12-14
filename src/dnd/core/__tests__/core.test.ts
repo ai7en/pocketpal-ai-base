@@ -1,6 +1,6 @@
 import {parseManualRoll, rollAbility} from '../dice';
 import {addEntry, applyReply, applyRoll, newGame} from '../engine';
-import {buildPrompt, forgotten} from '../prompt';
+import {buildPrompt} from '../prompt';
 import {parseReply, visibleText} from '../protocol';
 import {applyHp, newHero} from '../rules';
 import {chunkStory, findChunk} from '../story';
@@ -80,7 +80,6 @@ describe('dnd core', () => {
     const prompt = buildPrompt(game, 'Продолжи.', 4096);
     expect(prompt.system.length + prompt.user.length).toBeLessThan((4096 - 500) * 2.5);
     expect(prompt.user.includes('Ход номер 199')).toBe(true);
-    expect(forgotten(game, prompt.oldestId).length).toBeGreaterThan(0);
 
     // The next turn starts its log at the same place, so the engine can reuse it.
     const later = buildPrompt(addEntry(game, 'gm', 'Мастер', 'Тихо.'), 'Продолжи.', 4096);

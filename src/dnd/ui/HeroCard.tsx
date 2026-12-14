@@ -48,8 +48,14 @@ export const HeroCard = observer(({hero, onRemove}: {hero: Hero; onRemove?: () =
       </View>
       {!!hero.backstory && <Body>{hero.backstory}</Body>}
       <Body muted small>Снаряжение: {hero.items.join(', ') || 'нет'}</Body>
+      {dndStore.backstoryError?.id === hero.id && <Body accent>{dndStore.backstoryError.text}</Body>}
       <View style={s.wrap}>
-        <Button label="История от ИИ" onPress={() => dndStore.writeBackstory(hero.id)} disabled={dndStore.busy} style={s.grow} />
+        <Button
+          label={dndStore.writingFor === hero.id ? 'Пишу историю…' : 'История от ИИ'}
+          onPress={() => dndStore.writeBackstory(hero.id)}
+          disabled={!!dndStore.writingFor}
+          style={s.grow}
+        />
         <Button label="Фото" onPress={photo} style={s.grow} />
         <Button
           label="Другой рисунок"

@@ -3,7 +3,7 @@ import {makeAutoObservable, observable, runInAction} from 'mobx';
 
 import {modelStore} from '../store';
 import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
-import {buildPrompt, forgotten, REPLY_TOKENS, summaryPrompt, turnTask} from './core/prompt';
+import {buildPrompt, REPLY_TOKENS, turnTask} from './core/prompt';
 import {visibleText} from './core/protocol';
 import {MAX_PLAYERS, newHero} from './core/rules';
 import {chunkStory} from './core/story';
@@ -29,22 +29,22 @@ class DndStore {
   error = '';
   /** How fast the last reply was written, for the statistics screen. */
   speed = '';
+  /** Hero whose backstory is being written, and why it failed if it did. */
+  writingFor = '';
+  backstoryError: {id: string; text: string} | null = null;
 
   private saving: Promise<void> = Promise.resolve();
   /** Grows when the game is replaced or stopped, so late replies are dropped. */
   private session = 0;
-  /** Grows only when a game starts or ends; a late summary checks it. */
-  private epoch = 0;
   private lease: {abort(): void} | null = null;
 
   constructor() {
-    makeAutoObservable<DndStore, 'saving' | 'session' | 'epoch' | 'lease'>(this, {
+    makeAutoObservable<DndStore, 'saving' | 'session' | 'lease'>(this, {
       game: observable.ref,
       heroes: observable.ref,
       story: observable.ref,
       saving: false,
       session: false,
-      epoch: false,
       lease: false,
     });
   }
@@ -146,7 +146,6 @@ class DndStore {
       return;
     }
     this.session++;
-    this.epoch++;
     this.game = newGame(this.title, this.difficulty, this.loyalty, this.heroes, this.story);
     this.error = '';
     this.save();
@@ -155,7 +154,6 @@ class DndStore {
 
   finish(): void {
     this.stop();
-    this.epoch++;
     if (this.game) {
       this.heroes = this.game.heroes;
       this.game = null;
@@ -234,9 +232,15 @@ class DndStore {
           ],
           temperature: 0.8,
           top_p: 0.95,
+          penalty_repeat: 1.1,
           n_predict: maxTokens,
-          stop: [...(modelStore.activeModel?.stopWords ?? [])],
+          stop: ['</s>', ...(modelStore.activeModel?.stopWords ?? [])],
+          // As the chat does: the model's own template (Gemma 4 needs it),
+          // with any reasoning kept out of the text.
+          jinja: true,
+          reasoning_format: 'auto',
           enable_thinking: false,
+          chat_template_kwargs: {enable_thinking: false},
         },
         data => {
           partial += data.token ?? '';
@@ -251,7 +255,8 @@ class DndStore {
           this.speed = `${t.predicted_per_second!.toFixed(1)} ток/с, ответ за ${Math.round(seconds)} с${reused}`;
         });
       }
-      return result.content || result.text;
+      // "text" still holds the raw markers when the reply was only reasoning.
+      return result.content || (result.reasoning_content ? '' : result.text);
     } finally {
       lease.signal.removeEventListener('abort', abort);
       lease.end();
@@ -293,6 +298,12 @@ class DndStore {
         });
         return;
       }
+      if (!reply.trim()) {
+        runInAction(() => {
+          this.error = 'Модель вернула пустой ответ. Нажмите «Повторить».';
+        });
+        return;
+      }
       const before = this.game.log.length;
       const next = applyReply(this.game, reply);
       runInAction(() => {
@@ -303,10 +314,6 @@ class DndStore {
       if (this.voiceOn) {
         speakEntries(next.log.slice(before));
       }
-      // The player can type while the older turns are being retold.
-      this.summarize(prompt.oldestId).catch(error =>
-        console.warn('[dnd] could not summarise', error),
-      );
     } catch (error) {
       if (session === this.session) {
         runInAction(() => {
@@ -323,68 +330,49 @@ class DndStore {
     }
   }
 
-  /** Folds entries that no longer fit the context into the running summary. */
-  private async summarize(oldestId: number): Promise<void> {
-    const epoch = this.epoch;
-    const game = this.game;
-    if (!game) {
-      return;
-    }
-    const lost = forgotten(game, oldestId);
-    if (lost.length < 4) {
-      return;
-    }
-    const summary = await this.complete(
-      'Ты ведёшь летопись игры. Отвечай только пересказом.',
-      summaryPrompt(game, lost),
-      300,
-    );
-    if (epoch === this.epoch && this.game && summary) {
-      runInAction(() => {
-        this.game = {
-          ...this.game!,
-          summary: visibleText(summary).slice(0, 900),
-          summarizedUpTo: lost[lost.length - 1].id,
-        };
-      });
-      this.save();
-    }
-  }
-
   /** Asks the model to invent a hero's past. */
   async writeBackstory(id: string): Promise<void> {
     const hero = (this.game?.heroes ?? this.heroes).find(h => h.id === id);
-    if (!hero || this.busy) {
+    if (!hero || this.writingFor) {
+      return;
+    }
+    const fail = (text: string) =>
+      runInAction(() => {
+        this.backstoryError = {id, text};
+      });
+    this.backstoryError = null;
+    if (this.busy) {
+      fail('Мастер сейчас отвечает. Попробуйте после его ответа.');
       return;
     }
     const session = ++this.session;
     this.busy = true;
-    this.error = '';
+    this.writingFor = id;
     try {
       const text = await this.complete(
         'Ты помогаешь создать героя фэнтезийной игры. Отвечай по-русски, только текстом истории.',
         `Придумай историю героя в 3 предложениях: откуда он, чего хочет, чего боится. Имя: ${hero.name}. Раса: ${hero.race}. Класс: ${hero.heroClass}. Приключение: ${this.story[0]?.slice(0, 500) ?? this.title}`,
-        220,
+        350,
       );
-      if (session === this.session) {
-        if (text === null) {
-          runInAction(() => {
-            this.error = 'Сначала загрузите модель в меню «Модели».';
-          });
-        } else {
-          this.updateHero(id, {backstory: visibleText(text)});
-        }
+      if (session !== this.session) {
+        return;
+      }
+      if (text === null) {
+        fail('Модель не загружена. Нажмите «Загрузить» в карточке модели вверху экрана.');
+      } else if (!visibleText(text)) {
+        fail('Модель вернула пустой ответ. Нажмите ещё раз.');
+      } else {
+        this.updateHero(id, {backstory: visibleText(text)});
       }
     } catch (error) {
-      runInAction(() => {
-        this.error = `Ошибка генерации: ${error instanceof Error ? error.message : String(error)}`;
-      });
+      fail(`Ошибка генерации: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      if (session === this.session) {
-        runInAction(() => {
+      runInAction(() => {
+        this.writingFor = '';
+        if (session === this.session) {
           this.busy = false;
-        });
-      }
+        }
+      });
     }
   }
 }

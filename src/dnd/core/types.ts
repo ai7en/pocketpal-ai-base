@@ -64,8 +64,6 @@ export interface Game {
   places: Place[];
   location: string;
   facts: string[];
-  summary: string;
-  summarizedUpTo: number;
   story: string[];
   storyPos: number;
 }

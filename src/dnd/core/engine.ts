@@ -23,8 +23,6 @@ export const newGame = (
   places: [],
   location: '',
   facts: [],
-  summary: '',
-  summarizedUpTo: 0,
   story,
   storyPos: 0,
 });

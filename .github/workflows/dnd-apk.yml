@@ -86,7 +86,7 @@ jobs:
       - name: Build APK
         working-directory: android
         shell: bash
-        run: ./gradlew assembleProdRelease --stacktrace -PappId="$APP_ID" -PappAbis=arm64-v8a -PreactNativeArchitectures=arm64-v8a -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" 2>&1 | tee "$RUNNER_TEMP/build.log"
+        run: ./gradlew assembleProdRelease --stacktrace --build-cache -PappId="$APP_ID" -PappAbis=arm64-v8a -PreactNativeArchitectures=arm64-v8a -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - uses: actions/upload-artifact@v4
         with:
