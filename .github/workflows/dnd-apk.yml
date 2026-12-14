@@ -8,15 +8,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: dnd-apk-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   apk:
     # A build takes a long time, so it runs only when asked for: by hand, or by
     # a commit whose message contains [apk].
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
+    # On the job, so that a push which builds nothing cancels nothing.
+    concurrency:
+      group: dnd-apk-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     env:
       ORG_GRADLE_PROJECT_rnllamaBuildFromSource: 'true'
