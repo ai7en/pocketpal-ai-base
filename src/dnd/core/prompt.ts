@@ -1,14 +1,31 @@
+import {inCombat} from './combat';
 import {DIFFICULTIES, LOYALTIES} from './rules';
-import {findChunk} from './story';
-import type {Game, LogEntry} from './types';
+import {TIERS} from './skills';
+import {findChunk, stems} from './story';
+import type {Game, Length, LogEntry, Tone} from './types';
 
 /** Rough size of one token of Russian text. Deliberately on the low side. */
 const CHARS_PER_TOKEN = 2.4;
 export const REPLY_TOKENS = 500;
 
+export const LENGTHS: Record<Length, {name: string; prompt: string; tokens: number}> = {
+  short: {name: 'Кратко', prompt: '1–2 коротких предложения', tokens: 350},
+  normal: {name: 'Обычно', prompt: '2–4 предложения', tokens: REPLY_TOKENS},
+  long: {name: 'Подробно', prompt: '4–7 предложений', tokens: 750},
+};
+
+export const TONES: Record<Tone, {name: string; prompt: string}> = {
+  neutral: {name: 'Обычный', prompt: ''},
+  grim: {name: 'Мрачный', prompt: 'Тон мрачный и тревожный.'},
+  fun: {name: 'Весёлый', prompt: 'Тон лёгкий, с юмором.'},
+  epic: {name: 'Героический', prompt: 'Тон торжественный, героический.'},
+};
+
+export const replyTokens = (game: Game): number => LENGTHS[game.length ?? 'normal'].tokens;
+
 export const systemPrompt = (game: Game): string =>
   [
-    'Ты — мастер настольной ролевой игры. Отвечай по-русски, 2–4 предложения.',
+    `Ты — мастер настольной ролевой игры. Отвечай по-русски, ${LENGTHS[game.length ?? 'normal'].prompt}. ${TONES[game.tone ?? 'neutral'].prompt}`.trim(),
     'Игрок пишет, что делает его герой. Ты отвечаешь, что из этого вышло: что герой нашёл, увидел или услышал, кто и как отозвался, что изменилось.',
     'Каждый ответ добавляет новое и двигает сюжет. Не повторяй действие игрока своими словами и не описывай то же самое второй раз.',
     'Не решай за героев, что они делают, говорят и чувствуют.',
@@ -26,6 +43,12 @@ export const systemPrompt = (game: Game): string =>
     '@XP имя; 50',
     '@LOC название нового места',
     '@FACT важный факт, который нельзя забыть',
+    '@NPC имя; кто это; друг, нейтрален или враг (когда герои впервые встречают кого-то)',
+    '@QUEST новое задание',
+    '@DONE выполненное задание',
+    '@PATH название места, которое видно, но герои там ещё не были',
+    '@ENEMY кто; слабый, средний, сильный или главный (только когда начинается бой; по строке на каждого врага)',
+    ...(game.scenes?.length ? ['@SCENE (когда герои прошли текущую сцену)'] : []),
   ].join('\n');
 
 /** What never changes during a game. */
@@ -48,6 +71,31 @@ const state = (game: Game): string => {
   }
   if (game.facts.length) {
     lines.push(`Помни: ${game.facts.join('; ')}`);
+  }
+  const scenes = game.scenes ?? [];
+  const scene = game.scene ?? 0;
+  if (scenes[scene]) {
+    lines.push(`Сейчас сцена: ${scenes[scene].title}`);
+    if (scenes[scene + 1]) {
+      lines.push(`Следующая сцена: ${scenes[scene + 1].title}`);
+    }
+  }
+  const open = (game.quests ?? []).filter(q => !q.done).slice(0, 4);
+  if (open.length) {
+    lines.push(`Задания: ${open.map(q => q.title).join('; ')}`);
+  }
+  // Only characters that matter right now, so the message stays short.
+  const recent = new Set(stems(`${game.location} ${game.log.slice(-4).map(e => `${e.speaker} ${e.text}`).join(' ')}`));
+  const near = (game.npcs ?? []).filter(n => stems(n.name).some(w => recent.has(w))).slice(0, 4);
+  const attitudes = {friend: 'друг', neutral: 'нейтрален', foe: 'враг'};
+  for (const n of near) {
+    lines.push(`${n.name}: ${n.about || 'персонаж мира'} (${attitudes[n.attitude]})`);
+  }
+  if (inCombat(game)) {
+    const foes = game.enemies!
+      .filter(e => e.hp > 0)
+      .map(e => `${e.name} (${TIERS[e.tier].name}, ${e.hp < e.maxHp ? 'ранен' : 'цел'})`);
+    lines.push(`Идёт бой. Враги: ${foes.join(', ')}. Урон считает приложение. Если бой прекратился без победы, напиши @ENDFIGHT.`);
   }
   return lines.join('\n');
 };
@@ -76,6 +124,14 @@ export const turnTask = (game: Game): string => {
     return 'Начни приключение по сюжету: где герои, что они видят и что происходит прямо сейчас. Добавь @LOC.';
   }
   const hero = game.heroes[game.activeHero];
+  if (game.resolved === 'rest') {
+    return `Коротко опиши привал и что отряд замечает, пока отдыхает. Затем спроси ${hero.name}, что дальше.`;
+  }
+  if (game.resolved === 'fight') {
+    return inCombat(game)
+      ? `Красочно опиши эти удары по записям в квадратных скобках, не меняя чисел и исходов. Затем спроси ${hero.name}, что делать.`
+      : 'Опиши, чем закончилась схватка, по записям в квадратных скобках, и что герои видят теперь.';
+  }
   if (game.rolled) {
     return 'Расскажи, чем закончилось это действие с таким результатом броска. Новую проверку не проси.';
   }

@@ -7,7 +7,13 @@ export type Command =
   | {type: 'item'; hero: string; item: string; remove: boolean}
   | {type: 'xp'; hero: string; amount: number}
   | {type: 'place'; name: string}
-  | {type: 'fact'; text: string};
+  | {type: 'fact'; text: string}
+  | {type: 'enemy'; name: string; tier: string}
+  | {type: 'endfight'}
+  | {type: 'npc'; name: string; about: string; attitude: string}
+  | {type: 'quest'; title: string; done: boolean}
+  | {type: 'path'; name: string}
+  | {type: 'scene'};
 
 export interface Reply {
   narration: string;
@@ -63,6 +69,26 @@ const parseLine = (name: string, args: string[]): Command | null => {
     case 'FACT':
     case 'ФАКТ':
       return a ? {type: 'fact', text: args.join('; ').slice(0, 200)} : null;
+    case 'ENEMY':
+    case 'ВРАГ':
+      return a ? {type: 'enemy', name: a.slice(0, 30), tier: b} : null;
+    case 'ENDFIGHT':
+    case 'КОНЕЦБОЯ':
+      return {type: 'endfight'};
+    case 'NPC':
+      return a ? {type: 'npc', name: a.slice(0, 40), about: b, attitude: c} : null;
+    case 'QUEST':
+    case 'ЗАДАНИЕ':
+      return a ? {type: 'quest', title: a.slice(0, 120), done: false} : null;
+    case 'DONE':
+    case 'ВЫПОЛНЕНО':
+      return a ? {type: 'quest', title: a.slice(0, 120), done: true} : null;
+    case 'PATH':
+    case 'ПУТЬ':
+      return a ? {type: 'path', name: a.slice(0, 40)} : null;
+    case 'SCENE':
+    case 'СЦЕНА':
+      return {type: 'scene'};
     default:
       return null;
   }

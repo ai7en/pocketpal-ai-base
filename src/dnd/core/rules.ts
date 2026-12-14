@@ -120,7 +120,8 @@ export const addXp = (hero: Hero, amount: number): Hero => {
   const die = classOf(hero.heroClass).hitDie;
   const gain =
     (level - hero.level) * Math.max(1, Math.floor(die / 2) + 1 + modifier(hero.abilities.con));
-  return {...hero, xp, level, maxHp: hero.maxHp + gain, hp: hero.hp + gain};
+  const perks = (hero.perks ?? 0) + level - hero.level;
+  return {...hero, xp, level, perks, maxHp: hero.maxHp + gain, hp: hero.hp + gain};
 };
 
 /** Rolls six scores and gives the best ones to the class's strong abilities. */

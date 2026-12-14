@@ -19,6 +19,10 @@ export interface Hero {
   portrait: number;
   photoUri?: string;
   stats: HeroStats;
+  /** Uses of class skills spent since the last rest, by skill id. */
+  used?: Record<string, number>;
+  /** Level-up choices the player has not made yet. */
+  perks?: number;
 }
 
 export interface HeroStats {
@@ -47,6 +51,51 @@ export interface Check {
 export interface Place {
   name: string;
   from?: string;
+  /** Seen or heard of, but nobody has been there yet. */
+  unvisited?: boolean;
+  /** The players' own note. */
+  note?: string;
+}
+
+export type Length = 'short' | 'normal' | 'long';
+export type Tone = 'neutral' | 'grim' | 'fun' | 'epic';
+export type Tier = 'weak' | 'medium' | 'strong' | 'boss';
+export type Attitude = 'friend' | 'neutral' | 'foe';
+
+export interface Npc {
+  name: string;
+  about: string;
+  attitude: Attitude;
+  /** False for characters known from the plot that nobody has met. */
+  met: boolean;
+  /** Chosen voice; otherwise one is picked by name. */
+  voice?: string;
+}
+
+export interface Quest {
+  title: string;
+  done: boolean;
+}
+
+export interface Scene {
+  title: string;
+  /** Piece of the story the scene comes from. */
+  chunk: number;
+}
+
+/** What the model found in the story before the game. */
+export interface Plan {
+  goal: string;
+  scenes: Scene[];
+  npcs: Npc[];
+}
+
+export interface Enemy {
+  id: number;
+  name: string;
+  tier: Tier;
+  hp: number;
+  maxHp: number;
 }
 
 export interface Game {
@@ -72,4 +121,18 @@ export interface Game {
   storyPos: number;
   /** Short records of past events, kept apart from the dialogue. */
   chronicle?: {from: number; to: number; text: string}[];
+  length?: Length;
+  tone?: Tone;
+  npcs?: Npc[];
+  quests?: Quest[];
+  scenes?: Scene[];
+  scene?: number;
+  /** A fight is on while there are enemies. */
+  enemies?: Enemy[];
+  /** Initiative order: "h:<hero id>" and "e:<enemy id>". */
+  order?: string[];
+  slot?: number;
+  /** The app has just settled something itself; the master only tells it. */
+  resolved?: 'fight' | 'rest';
+  lastRest?: number;
 }

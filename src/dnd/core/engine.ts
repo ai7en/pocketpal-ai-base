@@ -1,7 +1,13 @@
+import {addEnemy, advance, endCombat, inCombat} from './combat';
+import {addEntry} from './log';
 import {addXp, adjustedDc, applyHp, resolveCheck, clamp, ABILITIES, CheckResult} from './rules';
 import {parseReply} from './protocol';
-import {findChunk} from './story';
-import type {Difficulty, Game, Hero, LogEntry, Loyalty} from './types';
+import {consumable} from './skills';
+import {findChunk, stems} from './story';
+import type {Difficulty, Game, Hero, Length, Loyalty, Plan, Tone} from './types';
+import {meetNpc, noticeNpcs, parseAttitude, parseTier} from './world';
+
+export {addEntry};
 
 export const newGame = (
   title: string,
@@ -10,6 +16,8 @@ export const newGame = (
   heroes: Hero[],
   story: string[],
   guide: string[] = [],
+  plan?: Plan,
+  style?: {length: Length; tone: Tone},
 ): Game => ({
   title,
   difficulty,
@@ -27,19 +35,13 @@ export const newGame = (
   story,
   storyPos: 0,
   guide,
-});
-
-export const addEntry = (
-  game: Game,
-  kind: LogEntry['kind'],
-  speaker: string,
-  text: string,
-): Game => ({
-  ...game,
-  log: [...game.log, {id: game.nextId, kind, speaker, text}],
-  acted: game.acted || kind === 'player',
-  rolled: kind === 'player' ? false : game.rolled,
-  nextId: game.nextId + 1,
+  length: style?.length ?? 'normal',
+  tone: style?.tone ?? 'neutral',
+  npcs: plan?.npcs ?? [],
+  quests: plan?.goal ? [{title: plan.goal, done: false}] : [],
+  scenes: plan?.scenes ?? [],
+  scene: 0,
+  enemies: [],
 });
 
 const findHero = (heroes: Hero[], name: string): number => {
@@ -68,8 +70,11 @@ export const nextTurn = (game: Game): Game => {
 /** Puts a model reply into the game. All numbers are computed here. */
 export const applyReply = (game: Game, raw: string): Game => {
   const {narration, commands} = parseReply(raw);
-  let next: Game = {...game, pending: null, rolled: false};
-  const mayCheck = game.acted && !game.rolled;
+  // What the app has already counted must not be counted again.
+  const counted = !!game.resolved;
+  const fighting = inCombat(game);
+  let next: Game = {...game, pending: null, rolled: false, resolved: undefined};
+  const mayCheck = game.acted && !game.rolled && !counted;
   const asksCheck =
     mayCheck &&
     commands.some(c => {
@@ -87,22 +92,82 @@ export const applyReply = (game: Game, raw: string): Game => {
   for (const command of commands) {
     if (command.type === 'say') {
       next = addEntry(next, 'say', command.speaker, command.text);
+      if (findHero(heroes, command.speaker) < 0) {
+        next = {...next, npcs: meetNpc(next.npcs ?? [], command.speaker)};
+      }
       continue;
     }
     if (command.type === 'place') {
       const known = next.places.some(p => p.name.toLowerCase() === command.name.toLowerCase());
+      const here = command.name.toLowerCase();
       next = {
         ...next,
         places: known
-          ? next.places
+          ? next.places.map(p =>
+              p.name.toLowerCase() === here && p.unvisited
+                ? {...p, unvisited: false, from: next.location || p.from}
+                : p,
+            )
           : [...next.places, {name: command.name, from: next.location || undefined}],
-        location: command.name,
+        location: next.places.find(p => p.name.toLowerCase() === here)?.name ?? command.name,
       };
       continue;
     }
     if (command.type === 'fact') {
       if (!next.facts.includes(command.text)) {
         next = {...next, facts: [...next.facts, command.text].slice(-20)};
+      }
+      continue;
+    }
+    if (command.type === 'path') {
+      const known = next.places.some(p => p.name.toLowerCase() === command.name.toLowerCase());
+      if (!known) {
+        const place = {name: command.name, from: next.location || undefined, unvisited: true};
+        next = {...next, places: [...next.places, place]};
+      }
+      continue;
+    }
+    if (command.type === 'npc') {
+      if (findHero(heroes, command.name) < 0) {
+        const attitude = command.attitude ? parseAttitude(command.attitude) : undefined;
+        next = {...next, npcs: meetNpc(next.npcs ?? [], command.name, command.about, attitude)};
+      }
+      continue;
+    }
+    if (command.type === 'quest') {
+      const quests = next.quests ?? [];
+      const wanted = stems(command.title);
+      // The master rarely repeats a title word for word.
+      const at = quests.findIndex(q => {
+        const words = new Set(stems(q.title));
+        return wanted.filter(w => words.has(w)).length >= Math.max(1, Math.ceil(wanted.length * 0.6));
+      });
+      if (command.done && at >= 0 && !quests[at].done) {
+        next = {...next, quests: quests.map((q, k) => (k === at ? {...q, done: true} : q))};
+        next = addEntry(next, 'system', '', `Задание выполнено: ${quests[at].title}`);
+      } else if (!command.done && at < 0) {
+        next = {...next, quests: [...quests, {title: command.title, done: false}].slice(-12)};
+        next = addEntry(next, 'system', '', `Новое задание: ${command.title}`);
+      }
+      continue;
+    }
+    if (command.type === 'scene') {
+      const scene = (next.scene ?? 0) + 1;
+      if (next.scenes && scene < next.scenes.length) {
+        next = {...next, scene, storyPos: next.scenes[scene].chunk};
+      }
+      continue;
+    }
+    if (command.type === 'enemy') {
+      if (!counted) {
+        next = addEnemy({...next, heroes}, command.name, parseTier(command.tier));
+        heroes.splice(0, heroes.length, ...next.heroes);
+      }
+      continue;
+    }
+    if (command.type === 'endfight') {
+      if (!counted && inCombat(next)) {
+        next = addEntry(endCombat(next), 'system', '', 'Бой окончен.');
       }
       continue;
     }
@@ -125,6 +190,10 @@ export const applyReply = (game: Game, raw: string): Game => {
         };
       }
     } else if (command.type === 'hp') {
+      // In a fight damage comes from the dice, not from the story.
+      if (counted || fighting) {
+        continue;
+      }
       heroes[i] = applyHp(hero, command.delta, next.difficulty, next.loyalty);
       const change = heroes[i].hp - hero.hp;
       if (change !== 0) {
@@ -138,17 +207,29 @@ export const applyReply = (game: Game, raw: string): Game => {
     } else if (command.type === 'xp') {
       heroes[i] = addXp(hero, command.amount);
     } else {
-      const items = hero.items.filter(x => x.toLowerCase() !== command.item.toLowerCase());
-      heroes[i] = {...hero, items: command.remove ? items : [...items, command.item]};
+      const same = (x: string) => x.toLowerCase() === command.item.toLowerCase();
+      let items = hero.items;
+      if (command.remove) {
+        const at = items.findIndex(same);
+        items = items.filter((_, k) => k !== at);
+      } else if (consumable(command.item) || !items.some(same)) {
+        // Potions and the like can be carried more than once.
+        items = [...items, command.item].slice(-30);
+      }
+      heroes[i] = {...hero, items};
     }
   }
-  next = {...next, heroes};
+  next = {...next, heroes, npcs: noticeNpcs(next.npcs ?? [], narration)};
   const query = `${next.location} ${narration}`;
   next = {...next, storyPos: findChunk(next.story, query, next.storyPos)};
   if (next.pending || !next.acted || next.log.length === game.log.length) {
     return next;
   }
-  return nextTurn({...next, acted: false});
+  if (fighting) {
+    return advance({...next, acted: false});
+  }
+  // A fight that has just begun already chose who moves first.
+  return inCombat(next) ? {...next, acted: false} : nextTurn({...next, acted: false});
 };
 
 /** Records a die result for the pending check. */
