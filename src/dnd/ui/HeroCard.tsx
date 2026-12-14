@@ -78,7 +78,7 @@ export const HeroCard = observer(({hero, onRemove}: {hero: Hero; onRemove?: () =
             <Body small>{skill.name}: осталось {left} из {skill.uses}</Body>
           </View>
           {!!game && !fighting && skill.kind === 'heal' && (
-            <Button label="Применить" onPress={() => dndStore.useSkill(hero.id, skill.id, {heroId: skill.self ? hero.id : weakest(game.heroes).id})} disabled={!left || dndStore.busy} />
+            <Button label="Применить" onPress={() => dndStore.castSkill(hero.id, skill.id, {heroId: skill.self ? hero.id : weakest(game.heroes).id})} disabled={!left || dndStore.busy || (skill.self ? hero.hp >= hero.maxHp : game.heroes.every(h => h.hp >= h.maxHp))} />
           )}
         </View>
       ))}
@@ -90,7 +90,7 @@ export const HeroCard = observer(({hero, onRemove}: {hero: Hero; onRemove?: () =
             return <Button key={`${name}${i}`} label={`${name} ✕`} onPress={() => update({items: hero.items.filter((_, k) => k !== i)})} />;
           }
           if (game && !fighting && consumable(name)) {
-            return <Button key={`${name}${i}`} label={`Использовать: ${name}`} onPress={() => dndStore.useItem(hero.id, name)} disabled={dndStore.busy} />;
+            return <Button key={`${name}${i}`} label={`Использовать: ${name}`} onPress={() => dndStore.consumeItem(hero.id, name)} disabled={dndStore.busy} />;
           }
           return (
             <View key={`${name}${i}`} style={{borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: p.card2}}>

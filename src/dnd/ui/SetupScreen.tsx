@@ -89,7 +89,7 @@ export const SetupScreen = observer(() => {
         <Title>Приключение</Title>
         <Body muted small>Готовые, на один вечер:</Body>
         {ADVENTURES.map(a => (
-          <Button key={a.id} main={dndStore.title === a.title} label={`${a.title} · ${a.about.toLowerCase()}`} onPress={() => dndStore.useAdventure(a)} />
+          <Button key={a.id} main={dndStore.title === a.title} label={`${a.title} · ${a.about.toLowerCase()}`} onPress={() => dndStore.chooseAdventure(a)} />
         ))}
         <Body muted small>
           {dndStore.story.length

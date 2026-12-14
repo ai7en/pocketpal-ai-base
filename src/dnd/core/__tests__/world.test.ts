@@ -1,4 +1,4 @@
-import {attack, canRest, choosePerk, rest, skillsLeft, useItem, useSkill} from '../actions';
+import {attack, canRest, choosePerk, rest, skillsLeft, consumeItem, castSkill} from '../actions';
 import {addEnemy, advance, inCombat} from '../combat';
 import {addEntry, applyReply, newGame} from '../engine';
 import {ADVENTURES, READY_HEROES} from '../presets';
@@ -45,12 +45,12 @@ describe('combat', () => {
     let game = addEnemy(start(), 'Огр', 'boss', low);
     game = {...game, activeHero: 1, slot: game.order!.indexOf('h:2')};
     const hurt = {...game, heroes: [{...game.heroes[0], hp: 1}, game.heroes[1]]};
-    const healed = useSkill(hurt, '2', 'cure', {heroId: '1'}, low);
+    const healed = castSkill(hurt, '2', 'cure', {heroId: '1'}, low);
     expect(healed.heroes[0].stats.healed).toBeGreaterThan(0);
     expect(skillsLeft(healed.heroes[1]).find(x => x.skill.id === 'cure')!.left).toBe(2);
     expect(healed.log.length).toBeGreaterThan(hurt.log.length);
     // Not this hero's turn: nothing happens.
-    expect(useSkill({...hurt, activeHero: 0}, '2', 'cure', {heroId: '1'})).toEqual({...hurt, activeHero: 0});
+    expect(castSkill({...hurt, activeHero: 0}, '2', 'cure', {heroId: '1'})).toEqual({...hurt, activeHero: 0});
     expect(advance(start())).toEqual(start());
   });
 
@@ -59,7 +59,7 @@ describe('combat', () => {
     game = applyReply(game, 'Сундук.\n@ITEM Мира; +Зелье лечения\n@ITEM Мира; +Зелье лечения');
     expect(game.heroes[0].items.filter(i => i === 'Зелье лечения').length).toBe(2);
     game = {...game, heroes: [{...game.heroes[0], hp: 1}, game.heroes[1]]};
-    game = useItem(game, '1', 'Зелье лечения', low);
+    game = consumeItem(game, '1', 'Зелье лечения', low);
     expect(game.heroes[0].hp).toBe(5);
     expect(game.heroes[0].items.filter(i => i === 'Зелье лечения').length).toBe(1);
     expect(canRest(game)).toBe(true);

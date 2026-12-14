@@ -5,7 +5,7 @@ import Share from 'react-native-share';
 import {modelStore} from '../store';
 import {listCampaigns, parkCampaign, readCampaign, removeCampaign} from './campaigns';
 import type {CampaignInfo} from './campaigns';
-import {attack, choosePerk, rest, useItem, useSkill} from './core/actions';
+import {attack, choosePerk, rest, consumeItem, castSkill} from './core/actions';
 import {addChronicle, CHRONICLE_TOKENS, chroniclePrompt, unrecorded} from './core/chronicle';
 import {inCombat} from './core/combat';
 import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
@@ -70,16 +70,19 @@ class DndStore {
   private saving: Promise<void> = Promise.resolve();
   /** Grows when the game is replaced or stopped, so late replies are dropped. */
   private session = 0;
+  /** A game is being put aside or opened; a second tap must wait. */
+  private moving = false;
   private lease: {abort(): void} | null = null;
 
   constructor() {
-    makeAutoObservable<DndStore, 'saving' | 'session' | 'lease'>(this, {
+    makeAutoObservable<DndStore, 'saving' | 'session' | 'moving' | 'lease'>(this, {
       game: observable.ref,
       heroes: observable.ref,
       story: observable.ref,
       guide: observable.ref,
       saving: false,
       session: false,
+      moving: false,
       lease: false,
     });
   }
@@ -198,7 +201,7 @@ class DndStore {
     this.save();
   }
 
-  useAdventure(adventure: Adventure): void {
+  chooseAdventure(adventure: Adventure): void {
     this.title = adventure.title;
     this.story = chunkStory(adventure.story);
     this.plan = adventure.plan;
@@ -312,15 +315,15 @@ class DndStore {
     }
   }
 
-  useSkill(heroId: string, skillId: string, target: {enemyId?: number; heroId?: string; die?: number}): void {
+  castSkill(heroId: string, skillId: string, target: {enemyId?: number; heroId?: string; die?: number}): void {
     if (this.game && !this.busy && !this.game.pending) {
-      this.resolve(useSkill(this.game, heroId, skillId, target));
+      this.resolve(castSkill(this.game, heroId, skillId, target));
     }
   }
 
-  useItem(heroId: string, item: string): void {
+  consumeItem(heroId: string, item: string): void {
     if (this.game && !this.busy && !this.game.pending) {
-      this.resolve(useItem(this.game, heroId, item));
+      this.resolve(consumeItem(this.game, heroId, item));
     }
   }
 
@@ -477,7 +480,8 @@ class DndStore {
   /** Puts the current adventure into the list; false if it could not be written. */
   private async park(): Promise<boolean> {
     try {
-      const info = {id: String(Date.now()), name: this.title, turn: this.game?.turn ?? 0, date: Date.now()};
+      const name = this.game?.title ?? this.title;
+      const info = {id: String(Date.now()), name, turn: this.game?.turn ?? 0, date: Date.now()};
       const list = await parkCampaign(info, this.snapshot());
       runInAction(() => {
         this.campaigns = list;
@@ -492,9 +496,10 @@ class DndStore {
   }
 
   async shelve(): Promise<void> {
-    if (!this.game) {
+    if (!this.game || this.moving) {
       return;
     }
+    this.moving = true;
     this.stop();
     if (await this.park()) {
       runInAction(() => {
@@ -502,14 +507,19 @@ class DndStore {
         this.save();
       });
     }
+    this.moving = false;
   }
 
   async openCampaign(id: string): Promise<void> {
+    if (this.moving) {
+      return;
+    }
+    this.moving = true;
     this.stop();
     try {
       const data = await readCampaign(id);
-      // A game in progress goes to the list instead of being lost.
-      if (this.game && !(await this.park())) {
+      // Whatever is being prepared or played goes to the list, not away.
+      if ((this.game || this.heroes.length || this.story.length) && !(await this.park())) {
         return;
       }
       const list = await removeCampaign(id);
@@ -523,6 +533,8 @@ class DndStore {
       runInAction(() => {
         this.error = `Не удалось открыть партию: ${error instanceof Error ? error.message : String(error)}`;
       });
+    } finally {
+      this.moving = false;
     }
   }
 
@@ -646,6 +658,7 @@ class DndStore {
     this.busy = true;
     this.error = '';
     this.streaming = '';
+    this.aside = '';
     stopSpeaking();
     try {
       const messages = buildPrompt(game, this.contextSize());

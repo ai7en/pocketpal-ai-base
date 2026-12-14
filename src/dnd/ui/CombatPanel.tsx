@@ -37,7 +37,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
     return roll(20);
   };
   const cast = (skill: Skill) =>
-    dndStore.useSkill(hero.id, skill.id, {
+    dndStore.castSkill(hero.id, skill.id, {
       enemyId: enemy.id,
       heroId: patient || hero.id,
       die: skill.kind === 'strike' ? die() : undefined,
@@ -72,7 +72,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
         ))}
         {hero.items.map((item, i) =>
           consumable(item) ? (
-            <Button key={`${item}${i}`} label={item} onPress={() => dndStore.useItem(hero.id, item)} disabled={dndStore.busy || hero.hp <= 0} style={s.grow} />
+            <Button key={`${item}${i}`} label={item} onPress={() => dndStore.consumeItem(hero.id, item)} disabled={dndStore.busy || hero.hp <= 0} style={s.grow} />
           ) : null,
         )}
       </View>

@@ -159,7 +159,7 @@ export const applyReply = (game: Game, raw: string): Game => {
       continue;
     }
     if (command.type === 'enemy') {
-      if (!counted) {
+      if (game.resolved !== 'fight') {
         next = addEnemy({...next, heroes}, command.name, parseTier(command.tier));
         heroes.splice(0, heroes.length, ...next.heroes);
       }

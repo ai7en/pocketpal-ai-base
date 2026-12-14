@@ -37,7 +37,7 @@ export const attack = (game: Game, enemyId: number, die: number, rng?: Rng): Gam
  * Uses a class skill. Attacks and spells take an enemy, heals take a hero;
  * a die is needed for strikes only.
  */
-export const useSkill = (
+export const castSkill = (
   game: Game,
   heroId: string,
   skillId: string,
@@ -83,7 +83,7 @@ export const useSkill = (
   return settle(heroSpell(spend(game, heroId, skill), target.enemyId!, skill, rng), rng);
 };
 
-export const useItem = (game: Game, heroId: string, item: string, rng?: Rng): Game => {
+export const consumeItem = (game: Game, heroId: string, item: string, rng?: Rng): Game => {
   const index = game.heroes.findIndex(h => h.id === heroId);
   const hero = game.heroes[index];
   const kind = consumable(item);
