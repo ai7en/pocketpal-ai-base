@@ -12,8 +12,9 @@ import {HeroCard} from './HeroCard';
 import {MapTab} from './MapTab';
 import {SetupScreen} from './SetupScreen';
 import {StatsTab} from './StatsTab';
+import {WorldTab} from './WorldTab';
 
-const TABS = ['Игра', 'Герои', 'Карта', 'Итоги'];
+const TABS = ['Игра', 'Герои', 'Мир', 'Карта', 'Итоги'];
 
 export const GameMasterScreen = observer(() => {
   const p = usePalette();
@@ -46,8 +47,9 @@ export const GameMasterScreen = observer(() => {
                 {game.heroes.map(h => <HeroCard key={h.id} hero={h} />)}
               </ScrollView>
             )}
-            {tab === 2 && <MapTab game={game} />}
-            {tab === 3 && <StatsTab game={game} />}
+            {tab === 2 && <WorldTab game={game} />}
+            {tab === 3 && <MapTab game={game} onGo={() => setTab(0)} />}
+            {tab === 4 && <StatsTab game={game} />}
           </View>
           <View style={{flexDirection: 'row', marginHorizontal: 12, padding: 6, borderRadius: 30, backgroundColor: p.card}}>
             {TABS.map((label, i) => (

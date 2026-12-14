@@ -10,12 +10,23 @@ import {observer} from 'mobx-react';
 
 import {useVoiceCapture} from '../../hooks/useVoiceCapture';
 import {asrStore} from '../../store';
+import {canRest} from '../core/actions';
+import {inCombat} from '../core/combat';
 import {parseManualRoll, roll} from '../core/dice';
 import {bonus} from '../core/rules';
 import type {Game, LogEntry} from '../core/types';
 import {dndStore} from '../store';
-import {stopSpeaking, speakEntries} from '../voice';
-import {Body, Button, Card, Field, Portrait, s, usePalette} from './components';
+import {stopSpeaking} from '../voice';
+import {CombatPanel} from './CombatPanel';
+import {Body, Button, Card, Field, Portrait, s, Title, usePalette} from './components';
+
+const QUICK = [
+  {label: 'Осмотреться', text: 'Осматриваюсь вокруг.'},
+  {label: 'Поговорить', text: 'Заговариваю с тем, кто здесь есть.'},
+  {label: 'Обыскать', text: 'Обыскиваю это место.'},
+  {label: 'Прислушаться', text: 'Замираю и прислушиваюсь.'},
+  {label: 'Идти дальше', text: 'Иду дальше.'},
+];
 
 const Party = observer(({game}: {game: Game}) => {
   const p = usePalette();
@@ -56,7 +67,7 @@ const Entry = observer(({entry}: {entry: LogEntry}) => {
   return (
     <Pressable accessibilityHint="Озвучить ещё раз" onPress={() => {
       stopSpeaking();
-      speakEntries([entry]);
+      dndStore.speak([entry]);
     }}>
       <Card alt={entry.kind === 'say'}>
         <Body accent small bold>{entry.speaker}</Body>
@@ -84,7 +95,16 @@ const RollPanel = observer(({game}: {game: Game}) => {
       <Body bold>{hero.name}: {check.reason}</Body>
       <Body muted small>Сложность {check.dc}. Бросьте d20, бонус {b >= 0 ? `+${b}` : b}</Body>
       <View style={s.row}>
-        <Button main label="Бросить здесь" onPress={() => submit(roll(20))} disabled={dndStore.busy} style={s.grow} />
+        <Button
+          main
+          label="Бросить здесь"
+          onPress={() => {
+            dndStore.rattle();
+            submit(roll(20));
+          }}
+          disabled={dndStore.busy}
+          style={s.grow}
+        />
         <Button label="Без броска" onPress={() => dndStore.skipCheck()} style={s.grow} />
       </View>
       <View style={s.row}>
@@ -96,13 +116,19 @@ const RollPanel = observer(({game}: {game: Game}) => {
 });
 
 export const GameTab = observer(({game}: {game: Game}) => {
-  const [text, setText] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [holder, setHolder] = useState('');
+  const [fightOpen, setFightOpen] = useState(true);
   const scroll = useRef<ScrollViewInstance>(null);
   const voice = useVoiceCapture({
-    onTranscript: spoken => setText(old => `${old} ${spoken}`.trim()),
+    onTranscript: spoken => dndStore.setDraft(`${dndStore.draft} ${spoken}`.trim()),
   });
   const hero = game.heroes[game.activeHero];
   const recording = asrStore.captureState === 'recording';
+  const fighting = inCombat(game);
+  const text = dndStore.draft;
+  // With one phone for everybody the next player confirms before acting.
+  const handOver = dndStore.passPhone && game.heroes.length > 1 && !dndStore.busy && !game.pending && holder !== hero.id;
 
   const mic = () => {
     if (recording) {
@@ -119,8 +145,13 @@ export const GameTab = observer(({game}: {game: Game}) => {
   };
 
   const send = () => {
-    dndStore.send(text);
-    setText('');
+    if (asking) {
+      dndStore.ask(text);
+      setAsking(false);
+    } else {
+      dndStore.send(text);
+    }
+    dndStore.setDraft('');
   };
 
   const downloading = asrStore.downloadStates[asrStore.setupTier] === 'downloading';
@@ -135,29 +166,68 @@ export const GameTab = observer(({game}: {game: Game}) => {
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => scroll.current?.scrollToEnd({animated: true})}>
         {game.log.slice(-60).map(entry => <Entry key={entry.id} entry={entry} />)}
-        {dndStore.busy && (
+        {dndStore.busy && !dndStore.aside && (
           <Card>
             <Body accent small bold>Мастер</Body>
             <Body>{dndStore.streaming || 'Мастер думает…'}</Body>
+          </Card>
+        )}
+        {!!dndStore.aside && (
+          <Card alt>
+            <Body accent small bold>Вне игры</Body>
+            <Body>{dndStore.aside}</Body>
+            <Button label="Закрыть" onPress={() => dndStore.closeAside()} disabled={dndStore.busy} />
           </Card>
         )}
         {!!dndStore.error && <Body accent>{dndStore.error}</Body>}
       </ScrollView>
       <View style={[s.page, {paddingTop: 0, gap: 8}]}>
         {game.pending && !dndStore.busy && <RollPanel game={game} />}
+        {fighting && !game.pending && !dndStore.busy && !handOver && (
+          <>
+            <Button label={fightOpen ? 'Свернуть бой' : 'Показать бой'} onPress={() => setFightOpen(!fightOpen)} />
+            {fightOpen && (
+              <ScrollView style={{maxHeight: 300}} keyboardShouldPersistTaps="handled">
+                <CombatPanel game={game} />
+              </ScrollView>
+            )}
+          </>
+        )}
         {downloading && <Body muted small>Скачивается модель распознавания речи. Нажмите «Голос», когда она загрузится.</Body>}
         {asrStore.captureState === 'error' && <Body muted small>Не получилось распознать речь. Проверьте доступ к микрофону и модель.</Body>}
         {dndStore.busy ? (
           <Button label="Остановить" onPress={() => dndStore.stop()} />
+        ) : handOver ? (
+          <Card>
+            <View style={s.row}>
+              <Portrait index={hero.portrait} uri={hero.photoUri} size={64} />
+              <View style={s.grow}>
+                <Title>Ход: {hero.name}</Title>
+                <Body muted>Передайте телефон{hero.player ? ` игроку ${hero.player}` : ''}</Body>
+              </View>
+            </View>
+            <Button main label="Телефон у меня" onPress={() => setHolder(hero.id)} />
+          </Card>
         ) : (
           <>
-            <Field placeholder={`Что делает ${hero.name}?`} value={text} onChangeText={setText} multiline />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.row} keyboardShouldPersistTaps="handled">
+              <Button main={asking} label="Вопрос мастеру" onPress={() => setAsking(!asking)} />
+              {!fighting && QUICK.map(q => <Button key={q.label} label={q.label} onPress={() => dndStore.setDraft(q.text)} />)}
+              {canRest(game) && <Button label="Привал" onPress={() => dndStore.rest()} />}
+            </ScrollView>
+            <Field
+              placeholder={asking ? 'Спросите о правилах или о том, что было' : `Что делает ${hero.name}?`}
+              value={text}
+              onChangeText={t => dndStore.setDraft(t)}
+              multiline
+            />
             <View style={s.row}>
               <Button label={recording ? 'Стоп' : 'Голос'} onPress={mic} style={s.grow} />
-              <Button main label="Сделать ход" onPress={send} disabled={!text.trim()} style={s.grow} />
-              {!game.pending && (
+              <Button main label={asking ? 'Спросить' : 'Сделать ход'} onPress={send} disabled={!text.trim()} style={s.grow} />
+              {!game.pending && !fighting && (
                 <Button label={dndStore.error || game.log.length === 0 ? 'Повторить' : 'Дальше'} onPress={() => dndStore.generate()} style={s.grow} />
               )}
+              {fighting && !!dndStore.error && <Button label="Повторить" onPress={() => dndStore.generate()} style={s.grow} />}
             </View>
           </>
         )}

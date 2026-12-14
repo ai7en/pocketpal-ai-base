@@ -1,24 +1,35 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {makeAutoObservable, observable, runInAction} from 'mobx';
+import Share from 'react-native-share';
 
 import {modelStore} from '../store';
+import {listCampaigns, parkCampaign, readCampaign, removeCampaign} from './campaigns';
+import type {CampaignInfo} from './campaigns';
+import {attack, choosePerk, rest, useItem, useSkill} from './core/actions';
 import {addChronicle, CHRONICLE_TOKENS, chroniclePrompt, unrecorded} from './core/chronicle';
+import {inCombat} from './core/combat';
 import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
-import {buildPrompt, REPLY_TOKENS} from './core/prompt';
+import type {Adventure, ReadyHero} from './core/presets';
+import {asidePrompt, buildPrompt, replyTokens} from './core/prompt';
 import type {Message} from './core/prompt';
-import {visibleText} from './core/protocol';
+import {parseReply, visibleText} from './core/protocol';
 import {MAX_PLAYERS, newHero} from './core/rules';
 import {chunkStory} from './core/story';
-import type {Difficulty, Game, Hero, Loyalty} from './core/types';
+import type {Ability, Difficulty, Game, Hero, Length, Loyalty, Plan, Tone} from './core/types';
+import {addAnalysis, analysisParts, analysisPrompt, emptyPlan, exportText, isRepeat} from './core/world';
+import {diceFeedback, setAmbience} from './effects';
+import type {Ambience} from './effects';
 import type {ThemeId} from './ui/theme';
-import {speakEntries, stopSpeaking} from './voice';
+import {DEFAULT_NARRATOR, speakEntries, stopSpeaking} from './voice';
+
+const DEFAULT_TITLE = 'Новое приключение';
 
 const FILE = `${RNFS.DocumentDirectoryPath}/dnd-save.json`;
 
 class DndStore {
   game: Game | null = null;
   heroes: Hero[] = [];
-  title = 'Новое приключение';
+  title = DEFAULT_TITLE;
   difficulty: Difficulty = 'normal';
   loyalty: Loyalty = 'fair';
   story: string[] = [];
@@ -27,6 +38,21 @@ class DndStore {
   themeId: ThemeId = 'tavern';
   voiceOn = true;
   chronicleOn = true;
+  length: Length = 'normal';
+  tone: Tone = 'neutral';
+  /** What was found in the story, if it has been analysed. */
+  plan: Plan | null = null;
+  narrator = DEFAULT_NARRATOR;
+  soundsOn = true;
+  ambience: Ambience = 'none';
+  passPhone = false;
+  campaigns: CampaignInfo[] = [];
+  /** The line being typed; other screens may fill it. */
+  draft = '';
+  /** An answer to a question asked outside the game. */
+  aside = '';
+  /** Progress of reading the story, empty when idle. */
+  analysing = '';
 
   loaded = false;
   busy = false;
@@ -66,19 +92,21 @@ class DndStore {
       if (await RNFS.exists(FILE)) {
         const data = JSON.parse(await RNFS.readFile(FILE, 'utf8'));
         runInAction(() => {
-          this.game = data.game ?? null;
-          this.heroes = data.heroes ?? [];
-          this.title = data.title ?? this.title;
-          this.difficulty = data.difficulty ?? this.difficulty;
-          this.loyalty = data.loyalty ?? this.loyalty;
-          this.story = data.story ?? [];
-          this.guide = data.guide ?? [];
-          this.guideName = data.guideName ?? '';
+          this.restore(data);
           this.themeId = data.themeId ?? this.themeId;
           this.voiceOn = data.voiceOn ?? this.voiceOn;
           this.chronicleOn = data.chronicleOn ?? this.chronicleOn;
+          this.narrator = data.narrator ?? this.narrator;
+          this.soundsOn = data.soundsOn ?? this.soundsOn;
+          this.passPhone = data.passPhone ?? this.passPhone;
+          this.ambience = data.ambience ?? this.ambience;
         });
+        setAmbience(this.ambience);
       }
+      const campaigns = await listCampaigns();
+      runInAction(() => {
+        this.campaigns = campaigns;
+      });
     } catch (error) {
       console.warn('[dnd] could not load the save', error);
     }
@@ -87,19 +115,47 @@ class DndStore {
     });
   }
 
-  save(): void {
-    const data = JSON.stringify({
+  /** Everything that belongs to one adventure. */
+  private snapshot() {
+    return {
       game: this.game,
       heroes: this.heroes,
       title: this.title,
       difficulty: this.difficulty,
       loyalty: this.loyalty,
+      length: this.length,
+      tone: this.tone,
       story: this.story,
       guide: this.guide,
       guideName: this.guideName,
+      plan: this.plan,
+    };
+  }
+
+  private restore(data: Partial<ReturnType<DndStore['snapshot']>>): void {
+    this.game = data.game ?? null;
+    this.heroes = data.heroes ?? [];
+    this.title = data.title ?? DEFAULT_TITLE;
+    this.difficulty = data.difficulty ?? 'normal';
+    this.loyalty = data.loyalty ?? 'fair';
+    this.length = data.length ?? 'normal';
+    this.tone = data.tone ?? 'neutral';
+    this.story = data.story ?? [];
+    this.guide = data.guide ?? [];
+    this.guideName = data.guideName ?? '';
+    this.plan = data.plan ?? null;
+  }
+
+  save(): void {
+    const data = JSON.stringify({
+      ...this.snapshot(),
       themeId: this.themeId,
       voiceOn: this.voiceOn,
       chronicleOn: this.chronicleOn,
+      narrator: this.narrator,
+      soundsOn: this.soundsOn,
+      passPhone: this.passPhone,
+      ambience: this.ambience,
     });
     // Write beside the save and rename, so a killed app keeps the old one.
     this.saving = this.saving
@@ -113,17 +169,44 @@ class DndStore {
       .catch(error => console.warn('[dnd] could not save', error));
   }
 
-  setSetup(patch: Partial<Pick<DndStore, 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn' | 'chronicleOn'>>): void {
+  setSetup(
+    patch: Partial<
+      Pick<
+        DndStore,
+        | 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn' | 'chronicleOn'
+        | 'length' | 'tone' | 'narrator' | 'soundsOn' | 'passPhone' | 'ambience'
+      >
+    >,
+  ): void {
     Object.assign(this, patch);
     if (patch.voiceOn === false) {
       stopSpeaking();
+    }
+    if (patch.ambience) {
+      setAmbience(patch.ambience);
+    }
+    // Length and tone can be changed in the middle of a game.
+    if (this.game && (patch.length || patch.tone)) {
+      this.game = {...this.game, length: this.length, tone: this.tone};
     }
     this.save();
   }
 
   setStory(text: string): void {
     this.story = chunkStory(text);
+    this.plan = null;
     this.save();
+  }
+
+  useAdventure(adventure: Adventure): void {
+    this.title = adventure.title;
+    this.story = chunkStory(adventure.story);
+    this.plan = adventure.plan;
+    this.save();
+  }
+
+  addReadyHero(ready: ReadyHero): void {
+    this.addHero(ready.name, '', ready.race, ready.heroClass, ready.backstory);
   }
 
   /** Empty text removes the instructions. Applies to a running game too. */
@@ -136,7 +219,7 @@ class DndStore {
     this.save();
   }
 
-  addHero(name: string, player: string, race: string, className: string): void {
+  addHero(name: string, player: string, race: string, className: string, backstory = ''): void {
     if (this.heroes.length >= MAX_PLAYERS || !name.trim()) {
       return;
     }
@@ -146,7 +229,7 @@ class DndStore {
       return;
     }
     const hero = newHero(String(Date.now()), name.trim(), player.trim(), race, className);
-    this.heroes = [...this.heroes, {...hero, portrait: this.heroes.length}];
+    this.heroes = [...this.heroes, {...hero, backstory, portrait: this.heroes.length}];
     this.error = '';
     this.save();
   }
@@ -171,7 +254,19 @@ class DndStore {
       return;
     }
     this.session++;
-    this.game = newGame(this.title, this.difficulty, this.loyalty, this.heroes, this.story, this.guide);
+    const rested = this.heroes.map(h => ({...h, hp: h.maxHp, used: {}}));
+    this.game = newGame(
+      this.title,
+      this.difficulty,
+      this.loyalty,
+      rested,
+      this.story,
+      this.guide,
+      this.plan ?? undefined,
+      {length: this.length, tone: this.tone},
+    );
+    this.aside = '';
+    this.draft = '';
     this.error = '';
     this.save();
     this.generate();
@@ -198,6 +293,246 @@ class DndStore {
     this.generate();
   }
 
+  /** Applies what the app settles itself; true when the master must tell it. */
+  private resolve(next: Game): void {
+    const before = this.game!;
+    if (next === before) {
+      return;
+    }
+    this.game = next;
+    this.save();
+    if (next.resolved && next.log.length > before.log.length && (inCombat(before) || next.resolved === 'rest')) {
+      this.generate();
+    }
+  }
+
+  attack(enemyId: number, die: number): void {
+    if (this.game && !this.busy && !this.game.pending) {
+      this.resolve(attack(this.game, enemyId, die));
+    }
+  }
+
+  useSkill(heroId: string, skillId: string, target: {enemyId?: number; heroId?: string; die?: number}): void {
+    if (this.game && !this.busy && !this.game.pending) {
+      this.resolve(useSkill(this.game, heroId, skillId, target));
+    }
+  }
+
+  useItem(heroId: string, item: string): void {
+    if (this.game && !this.busy && !this.game.pending) {
+      this.resolve(useItem(this.game, heroId, item));
+    }
+  }
+
+  rest(): void {
+    if (this.game && !this.busy) {
+      this.resolve(rest(this.game));
+    }
+  }
+
+  choosePerk(heroId: string, choice: Ability | 'hp'): void {
+    const hero = (this.game?.heroes ?? this.heroes).find(h => h.id === heroId);
+    if (hero) {
+      this.updateHero(heroId, choosePerk(hero, choice));
+    }
+  }
+
+  /** Hand corrections of anything the master got wrong. */
+  editGame(patch: Partial<Pick<Game, 'facts' | 'npcs' | 'quests' | 'chronicle' | 'places'>>): void {
+    if (this.game) {
+      this.game = {...this.game, ...patch};
+      this.save();
+    }
+  }
+
+  setDraft(text: string): void {
+    this.draft = text;
+  }
+
+  closeAside(): void {
+    this.aside = '';
+  }
+
+  speak(entries: Game['log']): void {
+    const npcs: Record<string, string> = {};
+    for (const n of this.game?.npcs ?? []) {
+      if (n.voice) {
+        npcs[n.name] = n.voice;
+      }
+    }
+    speakEntries(entries, {narrator: this.narrator, npcs});
+  }
+
+  rattle(): void {
+    diceFeedback(this.soundsOn);
+  }
+
+  async ask(question: string): Promise<void> {
+    const game = this.game;
+    if (!game || this.busy || !question.trim()) {
+      return;
+    }
+    const session = ++this.session;
+    this.lease?.abort();
+    this.busy = true;
+    this.error = '';
+    this.aside = 'Мастер вспоминает…';
+    stopSpeaking();
+    try {
+      const reply = await this.complete(asidePrompt(game, question.trim(), this.contextSize()), 300, partial => {
+        if (session === this.session) {
+          runInAction(() => {
+            this.aside = visibleText(partial) || this.aside;
+          });
+        }
+      });
+      if (session === this.session) {
+        runInAction(() => {
+          this.aside = reply === null ? 'Модель не загружена.' : visibleText(reply) || 'Мастеру нечего ответить.';
+        });
+      }
+    } catch (error) {
+      if (session === this.session) {
+        runInAction(() => {
+          this.aside = `Не получилось ответить: ${error instanceof Error ? error.message : String(error)}`;
+        });
+      }
+    } finally {
+      if (session === this.session) {
+        runInAction(() => {
+          this.busy = false;
+        });
+      }
+    }
+  }
+
+  /** Lets the model list the scenes, goal and characters of the story. */
+  async analyse(): Promise<void> {
+    if (!this.story.length || this.busy) {
+      return;
+    }
+    const session = ++this.session;
+    this.lease?.abort();
+    this.busy = true;
+    this.error = '';
+    const story = this.story;
+    const parts = analysisParts(story);
+    let plan = emptyPlan();
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        runInAction(() => {
+          this.analysing = `Разбираю сюжет: часть ${i + 1} из ${parts.length}`;
+        });
+        const reply = await this.complete(analysisPrompt(parts[i].text), 400);
+        if (session !== this.session || story !== this.story) {
+          return;
+        }
+        if (reply === null) {
+          runInAction(() => {
+            this.error = 'Чтобы разобрать сюжет, сначала загрузите модель.';
+          });
+          return;
+        }
+        plan = addAnalysis(plan, reply, parts[i].chunk);
+      }
+      runInAction(() => {
+        if (plan.scenes.length || plan.npcs.length || plan.goal) {
+          this.plan = plan;
+          this.save();
+        } else {
+          this.error = 'Модель не смогла разобрать сюжет. Играть можно и без разбора.';
+        }
+      });
+    } catch (error) {
+      if (session === this.session) {
+        runInAction(() => {
+          this.error = `Ошибка разбора: ${error instanceof Error ? error.message : String(error)}`;
+        });
+      }
+    } finally {
+      runInAction(() => {
+        this.analysing = '';
+        if (session === this.session) {
+          this.busy = false;
+        }
+      });
+    }
+  }
+
+  async share(): Promise<void> {
+    if (!this.game) {
+      return;
+    }
+    try {
+      const path = `${RNFS.CachesDirectoryPath}/adventure.txt`;
+      await RNFS.writeFile(path, exportText(this.game), 'utf8');
+      await Share.open({url: `file://${path}`, type: 'text/plain', filename: 'adventure', failOnCancel: false});
+    } catch (error) {
+      runInAction(() => {
+        this.error = `Не удалось отправить файл: ${error instanceof Error ? error.message : String(error)}`;
+      });
+    }
+  }
+
+  /** Puts the current adventure into the list; false if it could not be written. */
+  private async park(): Promise<boolean> {
+    try {
+      const info = {id: String(Date.now()), name: this.title, turn: this.game?.turn ?? 0, date: Date.now()};
+      const list = await parkCampaign(info, this.snapshot());
+      runInAction(() => {
+        this.campaigns = list;
+      });
+      return true;
+    } catch (error) {
+      runInAction(() => {
+        this.error = `Не удалось отложить партию: ${error instanceof Error ? error.message : String(error)}`;
+      });
+      return false;
+    }
+  }
+
+  async shelve(): Promise<void> {
+    if (!this.game) {
+      return;
+    }
+    this.stop();
+    if (await this.park()) {
+      runInAction(() => {
+        this.restore({});
+        this.save();
+      });
+    }
+  }
+
+  async openCampaign(id: string): Promise<void> {
+    this.stop();
+    try {
+      const data = await readCampaign(id);
+      // A game in progress goes to the list instead of being lost.
+      if (this.game && !(await this.park())) {
+        return;
+      }
+      const list = await removeCampaign(id);
+      runInAction(() => {
+        this.restore(data);
+        this.campaigns = list;
+        this.aside = '';
+        this.save();
+      });
+    } catch (error) {
+      runInAction(() => {
+        this.error = `Не удалось открыть партию: ${error instanceof Error ? error.message : String(error)}`;
+      });
+    }
+  }
+
+  async deleteCampaign(id: string): Promise<void> {
+    const list = await removeCampaign(id);
+    runInAction(() => {
+      this.campaigns = list;
+    });
+  }
+
   skipCheck(): void {
     if (this.game?.pending && !this.busy) {
       this.game = {...this.game, pending: null};
@@ -218,7 +553,7 @@ class DndStore {
   }
 
   setActiveHero(index: number): void {
-    if (this.game && !this.busy && !this.game.pending) {
+    if (this.game && !this.busy && !this.game.pending && !inCombat(this.game)) {
       this.game = {...this.game, activeHero: index};
       this.save();
     }
@@ -314,13 +649,23 @@ class DndStore {
     stopSpeaking();
     try {
       const messages = buildPrompt(game, this.contextSize());
-      const reply = await this.complete(messages, REPLY_TOKENS, partial => {
+      const show = (partial: string) => {
         if (session === this.session) {
           runInAction(() => {
             this.streaming = visibleText(partial);
           });
         }
-      });
+      };
+      let reply = await this.complete(messages, replyTokens(game), show);
+      // A reply that only says the same again is asked for once more.
+      if (reply && session === this.session && isRepeat(game, parseReply(reply).narration)) {
+        const last = messages[messages.length - 1];
+        const again = [
+          ...messages.slice(0, -1),
+          {...last, content: `${last.content}\n(Не повторяй уже сказанное: напиши, что изменилось и что нового случилось.)`},
+        ];
+        reply = (await this.complete(again, replyTokens(game), show)) || reply;
+      }
       if (session !== this.session || !this.game) {
         return;
       }
@@ -344,7 +689,7 @@ class DndStore {
       });
       this.save();
       if (this.voiceOn) {
-        speakEntries(next.log.slice(before));
+        this.speak(next.log.slice(before));
       }
       // The turn is now with the players; write down the past meanwhile.
       setTimeout(() => this.writeChronicle(), 0);

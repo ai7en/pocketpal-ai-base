@@ -5,13 +5,14 @@ import {observer} from 'mobx-react';
 import {DIFFICULTIES, LOYALTIES} from '../core/rules';
 import type {Game} from '../core/types';
 import {dndStore} from '../store';
-import {Body, Button, Card, Chips, s, Title} from './components';
+import {Body, Button, Card, s, Title} from './components';
+import {GameSettings} from './GameSettings';
 
 export const StatsTab = observer(({game}: {game: Game}) => (
   <ScrollView contentContainerStyle={s.page}>
     <Card>
       <Title>{game.title}</Title>
-      <Body>Ход {game.turn} · мест открыто: {game.places.length}</Body>
+      <Body>Ход {game.turn} · мест открыто: {game.places.filter(x => !x.unvisited).length}</Body>
       {!!dndStore.speed && <Body muted small>Скорость: {dndStore.speed}</Body>}
       <Body muted small>
         Сложность: {DIFFICULTIES[game.difficulty].name} · мастер: {LOYALTIES[game.loyalty].name}
@@ -26,24 +27,12 @@ export const StatsTab = observer(({game}: {game: Game}) => (
       </Card>
     ))}
     <Card>
-      <Title>Летопись</Title>
-      <Chips
-        options={[{id: 'on', label: 'Вести летопись'}, {id: 'off', label: 'Не вести'}]}
-        value={dndStore.chronicleOn ? 'on' : 'off'}
-        onChange={id => dndStore.setSetup({chronicleOn: id === 'on'})}
-      />
-      {(game.chronicle ?? []).map(record => <Body key={record.to} small>{record.text}</Body>)}
-      {dndStore.chronicling && <Body muted small>Мастер записывает…</Body>}
-      {!game.chronicle?.length && !dndStore.chronicling && (
-        <Body muted small>Здесь появятся короткие записи о прошедшем. Мастер делает их после своего ответа, пока вы думаете над ходом.</Body>
-      )}
+      <Title>Настройки</Title>
+      <GameSettings />
     </Card>
-    {!!game.facts.length && (
-      <Card>
-        <Title>Что помнит мастер</Title>
-        {game.facts.map(f => <Body key={f} small>{f}</Body>)}
-      </Card>
-    )}
+    <Button label="Отправить приключение файлом" onPress={() => dndStore.share()} />
+    <Button label="Отложить партию" onPress={() => dndStore.shelve()} />
+    {!!dndStore.error && <Body accent>{dndStore.error}</Body>}
     <Button
       label="Закончить игру"
       onPress={() =>

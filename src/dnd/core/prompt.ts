@@ -223,7 +223,7 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
   const firstKept = game.log[start]?.id ?? 0;
   const recalled: string[] = [];
   let room = recordRoom;
-  for (const record of records.filter(r => r.from < firstKept).reverse()) {
+  for (const record of records.filter(r => r.text && r.from < firstKept).reverse()) {
     room -= record.text.length + 1;
     if (room < 0) {
       break;
@@ -234,4 +234,12 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
     ? `\n\nЛЕТОПИСЬ (что было раньше; помни это, но не пересказывай):\n${recalled.join('\n')}`
     : '';
   return [{role: 'system', content: system + memory}, ...messages];
+};
+
+/** A question to the master that is not anyone's move and leaves no trace. */
+export const asidePrompt = (game: Game, question: string, contextTokens: number): Message[] => {
+  const messages = buildPrompt(game, contextTokens);
+  const last = messages[messages.length - 1];
+  const ask = `Игроки спрашивают вне игры: «${question}». Это не ход героя. Ответь коротко и прямо, историю не продолжай, тайны сюжета не раскрывай, команды с @ не пиши.`;
+  return [...messages.slice(0, -1), {...last, content: last.content.replace(turnTask(game), () => ask)}];
 };

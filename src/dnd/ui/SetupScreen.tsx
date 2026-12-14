@@ -2,12 +2,14 @@ import React, {useState} from 'react';
 import {Alert, ScrollView, View} from 'react-native';
 import {observer} from 'mobx-react';
 
-import {modelStore, ttsStore} from '../../store';
+import {modelStore} from '../../store';
+import {ADVENTURES, READY_HEROES} from '../core/presets';
 import {CLASSES, DIFFICULTIES, LOYALTIES, MAX_PLAYERS, RACES} from '../core/rules';
 import type {Difficulty, Loyalty} from '../core/types';
 import {importStory} from '../importStory';
 import {dndStore} from '../store';
 import {Body, Button, Card, Chips, Field, s, Title} from './components';
+import {GameSettings} from './GameSettings';
 import {HeroCard} from './HeroCard';
 import {ModelCard} from './ModelCard';
 import {THEMES, ThemeId} from './theme';
@@ -59,14 +61,56 @@ export const SetupScreen = observer(() => {
   return (
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
       <ModelCard />
+      {dndStore.campaigns.length > 0 && (
+        <Card>
+          <Title>Отложенные партии</Title>
+          {dndStore.campaigns.map(c => (
+            <Card alt key={c.id}>
+              <Body bold>{c.name}</Body>
+              <Body muted small>{c.turn ? `Ход ${c.turn}` : 'Ещё не начата'} · {new Date(c.date).toLocaleDateString('ru-RU')}</Body>
+              <View style={s.row}>
+                <Button main label="Открыть" onPress={() => dndStore.openCampaign(c.id)} style={s.grow} />
+                <Button
+                  label="Удалить"
+                  onPress={() =>
+                    Alert.alert('Удалить партию?', c.name, [
+                      {text: 'Отмена', style: 'cancel'},
+                      {text: 'Удалить', style: 'destructive', onPress: () => dndStore.deleteCampaign(c.id)},
+                    ])
+                  }
+                  style={s.grow}
+                />
+              </View>
+            </Card>
+          ))}
+        </Card>
+      )}
       <Card>
         <Title>Приключение</Title>
+        <Body muted small>Готовые, на один вечер:</Body>
+        {ADVENTURES.map(a => (
+          <Button key={a.id} main={dndStore.title === a.title} label={`${a.title} · ${a.about.toLowerCase()}`} onPress={() => dndStore.useAdventure(a)} />
+        ))}
         <Body muted small>
           {dndStore.story.length
             ? `Загружено: ${dndStore.title} (частей: ${dndStore.story.length})`
             : 'Файл не выбран. Без него мастер придумает сюжет сам.'}
         </Body>
-        <Button label={reading ? 'Читаю файл…' : 'Выбрать PDF или TXT'} onPress={load} disabled={reading} />
+        <Button label={reading ? 'Читаю файл…' : 'Свой сюжет: PDF или TXT'} onPress={load} disabled={reading} />
+        {!!dndStore.story.length &&
+          (dndStore.plan ? (
+            <Body muted small>Сюжет разобран: сцен {dndStore.plan.scenes.length}, персонажей {dndStore.plan.npcs.length}.</Body>
+          ) : dndStore.analysing ? (
+            <>
+              <Body small>{dndStore.analysing}</Body>
+              <Button label="Остановить разбор" onPress={() => dndStore.stop()} />
+            </>
+          ) : (
+            <>
+              <Button label="Разобрать сюжет" onPress={() => dndStore.analyse()} disabled={dndStore.busy} />
+              <Body muted small>Мастер заранее найдёт сцены, цель и персонажей. Нужна загруженная модель, занимает несколько минут.</Body>
+            </>
+          ))}
         <Body accent small bold>Сложность</Body>
         <Chips
           options={toOptions(DIFFICULTIES)}
@@ -93,6 +137,16 @@ export const SetupScreen = observer(() => {
       </Card>
 
       <Title>Герои: {dndStore.heroes.length} из {MAX_PLAYERS}</Title>
+      {dndStore.heroes.length < MAX_PLAYERS && (
+        <Card>
+          <Body muted small>Готовые герои, одним нажатием:</Body>
+          <View style={s.wrap}>
+            {READY_HEROES.filter(r => !dndStore.heroes.some(h => h.name === r.name)).map(r => (
+              <Button key={r.name} label={`${r.name}, ${r.heroClass.toLowerCase()}`} onPress={() => dndStore.addReadyHero(r)} style={s.grow} />
+            ))}
+          </View>
+        </Card>
+      )}
       {dndStore.heroes.map(hero => (
         <HeroCard key={hero.id} hero={hero} onRemove={() => dndStore.removeHero(hero.id)} />
       ))}
@@ -110,18 +164,13 @@ export const SetupScreen = observer(() => {
       {!!dndStore.error && <Body accent>{dndStore.error}</Body>}
 
       <Card>
-        <Title>Оформление и звук</Title>
+        <Title>Оформление и игра</Title>
         <Chips
           options={toOptions(THEMES)}
           value={dndStore.themeId}
           onChange={id => dndStore.setSetup({themeId: id as ThemeId})}
         />
-        <Chips
-          options={[{id: 'on', label: 'Озвучка включена'}, {id: 'off', label: 'Без озвучки'}]}
-          value={dndStore.voiceOn ? 'on' : 'off'}
-          onChange={id => dndStore.setSetup({voiceOn: id === 'on'})}
-        />
-        <Button label="Скачать и настроить голоса" onPress={() => ttsStore.openSetupSheet()} />
+        <GameSettings />
         <Body muted small>Для нескольких голосов на русском установите Supertonic.</Body>
         {context < 4096 && (
           <View style={{gap: 8}}>

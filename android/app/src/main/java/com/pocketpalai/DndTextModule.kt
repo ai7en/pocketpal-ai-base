@@ -17,11 +17,20 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.Executors
 
-/** Reads an adventure from a PDF or a plain text file picked by the user. */
+/** The game's native part: reading adventures from files and making sounds. */
 @ReactModule(name = NativeDndTextSpec.NAME)
 class DndTextModule(reactContext: ReactApplicationContext) : NativeDndTextSpec(reactContext) {
 
   private val executor = Executors.newSingleThreadExecutor()
+  private val sounds = DndSounds()
+
+  override fun playDice() {
+    executor.execute { sounds.playDice() }
+  }
+
+  override fun setAmbience(kind: String) {
+    executor.execute { sounds.setAmbience(kind) }
+  }
 
   override fun extractText(uri: String, promise: Promise) {
     executor.execute {
@@ -81,6 +90,7 @@ class DndTextModule(reactContext: ReactApplicationContext) : NativeDndTextSpec(r
 
   override fun invalidate() {
     super.invalidate()
+    executor.execute { sounds.release() }
     executor.shutdown()
   }
 

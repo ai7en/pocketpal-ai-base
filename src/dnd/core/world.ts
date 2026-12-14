@@ -117,7 +117,7 @@ export const exportText = (game: Game): string => {
   const heroes = game.heroes
     .map(h => `${h.name}: ${h.race}, ${h.heroClass}, ${h.level} ур. ${h.backstory}`.trim())
     .join('\n');
-  const chronicle = (game.chronicle ?? []).map(r => r.text).join('\n');
+  const chronicle = (game.chronicle ?? []).map(r => r.text).filter(Boolean).join('\n');
   const log = game.log
     .map(e => (e.kind === 'system' ? `[${e.text}]` : `${e.speaker}: ${e.text}`))
     .join('\n\n');
