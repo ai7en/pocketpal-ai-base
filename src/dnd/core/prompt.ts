@@ -1,4 +1,5 @@
 import {DIFFICULTIES, LOYALTIES} from './rules';
+import {findChunk} from './story';
 import type {Game, LogEntry} from './types';
 
 /** Rough size of one token of Russian text. Deliberately on the low side. */
@@ -11,6 +12,8 @@ export const systemPrompt = (game: Game): string =>
     'Игрок пишет, что делает его герой. Ты отвечаешь, что из этого вышло: что герой нашёл, увидел или услышал, кто и как отозвался, что изменилось.',
     'Каждый ответ добавляет новое и двигает сюжет. Не повторяй действие игрока своими словами и не описывай то же самое второй раз.',
     'Не решай за героев, что они делают, говорят и чувствуют.',
+    'Как вести игру: у каждой сцены есть цель, препятствие и выход. Давай героям зацепки: следы, людей, предметы. Если они топчутся на месте, пусть случится событие. Успех открывает путь, неудача приносит осложнение, но не тупик.',
+    'Помни, где герои и что у них есть. Не вводи то, что противоречит уже сказанному.',
     LOYALTIES[game.loyalty].prompt,
     `Сложность: ${DIFFICULTIES[game.difficulty].name}.`,
     'Кубики бросает приложение. Не выдумывай результаты бросков и не считай здоровье сам.',
@@ -101,9 +104,27 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
     const room = Math.max(400, Math.floor(budget * 0.3));
     parts.push(`СЮЖЕТ (знаешь только ты, веди по нему):\n${`${chunk} ${following}`.slice(0, room)}`);
   }
+  // Instructions that are short go in whole. From a long rulebook the start is
+  // always kept, and one more piece is picked to suit the latest events.
+  const guide = game.guide ?? [];
+  const guideRoom = Math.floor(budget * 0.25);
+  let extraRule = '';
+  if (guide.length) {
+    const whole = guide.join(' ');
+    if (whole.length <= guideRoom) {
+      parts.push(`ИНСТРУКЦИИ ОТ ИГРОКОВ (соблюдай их):\n${whole}`);
+    } else {
+      parts.push(`ИНСТРУКЦИИ ОТ ИГРОКОВ (соблюдай их):\n${guide[0].slice(0, guideRoom)}`);
+      const query = game.log.slice(-2).map(e => e.text).join(' ');
+      const found = findChunk(guide, query, 0);
+      if (found > 0) {
+        extraRule = `Из правил: ${guide[found]}\n`;
+      }
+    }
+  }
   parts.push(`ГЕРОИ:\n${cast(game)}`);
   const system = parts.join('\n\n');
-  const closing = `(Для мастера.\n${state(game)}\n${turnTask(game)})`;
+  const closing = `(Для мастера.\n${extraRule}${state(game)}\n${turnTask(game)})`;
 
   let left = budget - system.length - closing.length;
   let start = game.log.length;

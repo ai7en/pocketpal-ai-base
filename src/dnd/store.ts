@@ -21,6 +21,8 @@ class DndStore {
   difficulty: Difficulty = 'normal';
   loyalty: Loyalty = 'fair';
   story: string[] = [];
+  guide: string[] = [];
+  guideName = '';
   themeId: ThemeId = 'tavern';
   voiceOn = true;
 
@@ -44,6 +46,7 @@ class DndStore {
       game: observable.ref,
       heroes: observable.ref,
       story: observable.ref,
+      guide: observable.ref,
       saving: false,
       session: false,
       lease: false,
@@ -64,6 +67,8 @@ class DndStore {
           this.difficulty = data.difficulty ?? this.difficulty;
           this.loyalty = data.loyalty ?? this.loyalty;
           this.story = data.story ?? [];
+          this.guide = data.guide ?? [];
+          this.guideName = data.guideName ?? '';
           this.themeId = data.themeId ?? this.themeId;
           this.voiceOn = data.voiceOn ?? this.voiceOn;
         });
@@ -84,6 +89,8 @@ class DndStore {
       difficulty: this.difficulty,
       loyalty: this.loyalty,
       story: this.story,
+      guide: this.guide,
+      guideName: this.guideName,
       themeId: this.themeId,
       voiceOn: this.voiceOn,
     });
@@ -109,6 +116,16 @@ class DndStore {
 
   setStory(text: string): void {
     this.story = chunkStory(text);
+    this.save();
+  }
+
+  /** Empty text removes the instructions. Applies to a running game too. */
+  setGuide(name: string, text: string): void {
+    this.guide = chunkStory(text);
+    this.guideName = this.guide.length ? name : '';
+    if (this.game) {
+      this.game = {...this.game, guide: this.guide};
+    }
     this.save();
   }
 
@@ -147,7 +164,7 @@ class DndStore {
       return;
     }
     this.session++;
-    this.game = newGame(this.title, this.difficulty, this.loyalty, this.heroes, this.story);
+    this.game = newGame(this.title, this.difficulty, this.loyalty, this.heroes, this.story, this.guide);
     this.error = '';
     this.save();
     this.generate();

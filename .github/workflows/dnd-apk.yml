@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   apk:
+    # A build takes a long time, so it runs only when asked for: by hand, or by
+    # a commit whose message contains [apk].
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     env:
       ORG_GRADLE_PROJECT_rnllamaBuildFromSource: 'true'

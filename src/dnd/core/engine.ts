@@ -9,6 +9,7 @@ export const newGame = (
   loyalty: Loyalty,
   heroes: Hero[],
   story: string[],
+  guide: string[] = [],
 ): Game => ({
   title,
   difficulty,
@@ -25,6 +26,7 @@ export const newGame = (
   facts: [],
   story,
   storyPos: 0,
+  guide,
 });
 
 export const addEntry = (

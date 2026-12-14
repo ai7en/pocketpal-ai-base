@@ -107,4 +107,14 @@ describe('dnd core', () => {
     const later = buildPrompt(addEntry(game, 'gm', 'Мастер', 'Тихо.'), 4096);
     expect(later.slice(0, 6)).toEqual(messages.slice(0, 6));
   });
+
+  it('gives the master the instructions of the players', () => {
+    const short = newGame('t', 'normal', 'fair', party(), [], ['Без смертей.']);
+    expect(buildPrompt(short, 4096)[0].content.includes('Без смертей.')).toBe(true);
+    const book = ['Общие правила. '.repeat(400), 'Плавание под водой требует проверки.'];
+    let long = newGame('t', 'normal', 'fair', party(), [], book);
+    long = addEntry(long, 'player', 'Мира', 'начинаю плавание под водой');
+    const messages = buildPrompt(long, 4096);
+    expect(messages[messages.length - 1].content.includes('Из правил:')).toBe(true);
+  });
 });

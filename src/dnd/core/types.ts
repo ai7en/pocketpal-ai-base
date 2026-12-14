@@ -67,5 +67,7 @@ export interface Game {
   location: string;
   facts: string[];
   story: string[];
+  /** The user's own instructions for the master, cut into pieces. */
+  guide?: string[];
   storyPos: number;
 }

@@ -37,6 +37,17 @@ export const SetupScreen = observer(() => {
     }
   };
 
+  const loadGuide = async () => {
+    try {
+      const file = await importStory();
+      if (file) {
+        dndStore.setGuide(file.name, file.text);
+      }
+    } catch (error) {
+      Alert.alert('Не удалось прочитать файл', error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const add = () => {
     dndStore.addHero(name, player, race, className);
     setName('');
@@ -68,6 +79,17 @@ export const SetupScreen = observer(() => {
           value={dndStore.loyalty}
           onChange={id => dndStore.setSetup({loyalty: id as Loyalty})}
         />
+      </Card>
+
+      <Card>
+        <Title>Инструкции мастеру</Title>
+        <Body muted small>
+          {dndStore.guide.length
+            ? `Загружено: ${dndStore.guideName}`
+            : 'Необязательно. Свои правила и пожелания: лучше короткий файл на 1–2 страницы.'}
+        </Body>
+        <Button label="Выбрать PDF или TXT" onPress={loadGuide} />
+        {!!dndStore.guide.length && <Button label="Убрать инструкции" onPress={() => dndStore.setGuide('', '')} />}
       </Card>
 
       <Title>Герои: {dndStore.heroes.length} из {MAX_PLAYERS}</Title>
