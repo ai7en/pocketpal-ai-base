@@ -13,6 +13,7 @@ export const StatsTab = observer(({game}: {game: Game}) => (
     <Card>
       <Title>{game.title}</Title>
       <Body>Ход {game.turn} · мест открыто: {game.places.filter(x => !x.unvisited).length}</Body>
+      <Body>Монет у отряда: {game.gold ?? 0}</Body>
       {!!dndStore.speed && <Body muted small>Скорость: {dndStore.speed}</Body>}
       <Body muted small>
         Сложность: {DIFFICULTIES[game.difficulty].name} · мастер: {LOYALTIES[game.loyalty].name}
@@ -29,6 +30,15 @@ export const StatsTab = observer(({game}: {game: Game}) => (
     <Card>
       <Title>Настройки</Title>
       <GameSettings />
+    </Card>
+    <Card>
+      <Title>Эпилог</Title>
+      {!!game.epilogue && <Body>{game.epilogue}</Body>}
+      {dndStore.ending ? (
+        <Body muted>Мастер пишет…</Body>
+      ) : (
+        <Button label={game.epilogue ? 'Написать заново' : 'Написать эпилог'} onPress={() => dndStore.writeEpilogue()} disabled={dndStore.busy} />
+      )}
     </Card>
     <Button label="Отправить приключение файлом" onPress={() => dndStore.share()} />
     <Button label="Отложить партию" onPress={() => dndStore.shelve()} />

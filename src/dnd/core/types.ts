@@ -21,6 +21,9 @@ export interface Hero {
   stats: HeroStats;
   /** Uses of class skills spent since the last rest, by skill id. */
   used?: Record<string, number>;
+  /** Death saving throws while the hero lies at zero health. */
+  dying?: {ok: number; fail: number};
+  dead?: boolean;
   /** Level-up choices the player has not made yet. */
   perks?: number;
 }
@@ -135,4 +138,9 @@ export interface Game {
   /** The app has just settled something itself; the master only tells it. */
   resolved?: 'fight' | 'rest';
   lastRest?: number;
+  /** Coins shared by the party. */
+  gold?: number;
+  /** Place where the master said a trader is. */
+  shop?: string;
+  epilogue?: string;
 }

@@ -13,7 +13,9 @@ export type Command =
   | {type: 'npc'; name: string; about: string; attitude: string}
   | {type: 'quest'; title: string; done: boolean}
   | {type: 'path'; name: string}
-  | {type: 'scene'};
+  | {type: 'scene'}
+  | {type: 'gold'; delta: number}
+  | {type: 'shop'};
 
 export interface Reply {
   narration: string;
@@ -86,6 +88,12 @@ const parseLine = (name: string, args: string[]): Command | null => {
     case 'PATH':
     case 'ПУТЬ':
       return a ? {type: 'path', name: a.slice(0, 40)} : null;
+    case 'GOLD':
+    case 'МОНЕТЫ':
+      return num(a) ? {type: 'gold', delta: num(a)} : null;
+    case 'SHOP':
+    case 'ЛАВКА':
+      return {type: 'shop'};
     case 'SCENE':
     case 'СЦЕНА':
       return {type: 'scene'};

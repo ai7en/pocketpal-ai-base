@@ -14,13 +14,23 @@ export const Card = observer(({children, style, alt}: {children: React.ReactNode
 });
 
 export const Title = observer(({children}: {children: React.ReactNode}) => (
-  <Text accessibilityRole="header" style={[s.title, {color: usePalette().text}]}>{children}</Text>
+  <Text accessibilityRole="header" style={[s.title, {color: usePalette().text, fontSize: 20 * dndStore.textScale}]}>{children}</Text>
 ));
 
 export const Body = observer(({children, muted, accent, small, bold}: {children: React.ReactNode; muted?: boolean; accent?: boolean; small?: boolean; bold?: boolean}) => {
   const p = usePalette();
   return (
-    <Text style={[s.body, small && s.small, bold && s.bold, {color: accent ? p.accent : muted ? p.muted : p.text}]}>
+    <Text
+      style={[
+        s.body,
+        small && s.small,
+        bold && s.bold,
+        {
+          color: accent ? p.accent : muted ? p.muted : p.text,
+          fontSize: (small ? 12 : 15) * dndStore.textScale,
+          lineHeight: (small ? 17 : 21) * dndStore.textScale,
+        },
+      ]}>
       {children}
     </Text>
   );
@@ -35,7 +45,7 @@ export const Button = observer(({label, onPress, main, disabled, style}: {label:
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [s.button, {backgroundColor: main ? p.accent : p.card2, opacity: disabled ? 0.4 : pressed ? 0.75 : 1}, style]}>
-      <Text style={[s.buttonText, {color: main ? p.onAccent : p.text}]}>{label}</Text>
+      <Text style={[s.buttonText, {color: main ? p.onAccent : p.text, fontSize: 14 * dndStore.textScale}]}>{label}</Text>
     </Pressable>
   );
 });
@@ -51,7 +61,7 @@ export const Chips = observer(({options, value, onChange}: {options: {id: string
           accessibilityState={{selected: o.id === value}}
           onPress={() => onChange(o.id)}
           style={[s.chip, {backgroundColor: o.id === value ? p.accent : p.card2}]}>
-          <Text style={[s.small, s.bold, {color: o.id === value ? p.onAccent : p.text}]}>{o.label}</Text>
+          <Text style={[s.small, s.bold, {color: o.id === value ? p.onAccent : p.text, fontSize: 12 * dndStore.textScale}]}>{o.label}</Text>
         </Pressable>
       ))}
     </View>
@@ -65,7 +75,7 @@ export const Field = observer((props: TextInputProps) => {
       placeholderTextColor={p.muted}
       accessibilityLabel={props.placeholder}
       {...props}
-      style={[s.field, {backgroundColor: p.card2, color: p.text}, props.style]}
+      style={[s.field, {backgroundColor: p.card2, color: p.text, fontSize: 15 * dndStore.textScale}, props.style]}
     />
   );
 });

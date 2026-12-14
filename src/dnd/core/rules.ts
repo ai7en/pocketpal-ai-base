@@ -95,6 +95,10 @@ export const applyHp = (
   difficulty: Difficulty,
   loyalty: Loyalty,
 ): Hero => {
+  // The dead are not healed by a story or a potion.
+  if (hero.dead) {
+    return hero;
+  }
   const cap = hero.level * 6 + 8;
   let change = clamp(Math.trunc(delta), -cap, cap);
   if (change < 0) {
@@ -106,6 +110,7 @@ export const applyHp = (
   return {
     ...hero,
     hp,
+    dying: hp > 0 ? undefined : hero.dying,
     stats: {
       ...hero.stats,
       damageTaken: hero.stats.damageTaken + Math.max(0, -real),

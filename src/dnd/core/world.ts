@@ -121,7 +121,18 @@ export const exportText = (game: Game): string => {
   const log = game.log
     .map(e => (e.kind === 'system' ? `[${e.text}]` : `${e.speaker}: ${e.text}`))
     .join('\n\n');
-  return [game.title, `Герои\n${heroes}`, chronicle && `Летопись\n${chronicle}`, `Игра целиком\n${log}`]
+  const epilogue = game.epilogue && `Эпилог\n${game.epilogue}`;
+  return [game.title, `Герои\n${heroes}`, chronicle && `Летопись\n${chronicle}`, `Игра целиком\n${log}`, epilogue]
     .filter(Boolean)
     .join('\n\n');
 };
+
+/** Notes in the log that the new rolls came from a die on the table. */
+export const markRealDie = (before: Game, after: Game): Game => ({
+  ...after,
+  log: after.log.map(e =>
+    e.id >= before.nextId && e.kind === 'system' && e.text.includes('на кубике') && !e.text.includes('спасбросок')
+      ? {...e, text: `${e.text} (настоящий кубик)`}
+      : e,
+  ),
+});

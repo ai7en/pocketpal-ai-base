@@ -47,6 +47,8 @@ export const systemPrompt = (game: Game): string =>
     '@QUEST новое задание',
     '@DONE выполненное задание',
     '@PATH название места, которое видно, но герои там ещё не были',
+    '@GOLD +число или -число (когда герои находят, получают или тратят монеты)',
+    '@SHOP (когда герои пришли к торговцу)',
     '@ENEMY кто; слабый, средний, сильный или главный (только когда начинается бой; по строке на каждого врага)',
     ...(game.scenes?.length ? ['@SCENE (когда герои прошли текущую сцену)'] : []),
   ].join('\n');
@@ -61,8 +63,9 @@ const cast = (game: Game): string =>
 const state = (game: Game): string => {
   const lines = game.heroes.map(
     h =>
-      `${h.name}: здоровье ${h.hp}/${h.maxHp}${h.hp <= 0 ? ' (без сознания)' : ''}, вещи: ${h.items.join(', ') || 'нет'}`,
+      `${h.name}: здоровье ${h.hp}/${h.maxHp}${h.dead ? ' (погиб)' : h.hp <= 0 ? ' (без сознания)' : ''}, вещи: ${h.items.join(', ') || 'нет'}`,
   );
+  lines.push(`Монеты отряда: ${game.gold ?? 0}`);
   if (game.location) {
     lines.push(`Место: ${game.location}`);
   }
@@ -236,10 +239,24 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
   return [{role: 'system', content: system + memory}, ...messages];
 };
 
-/** A question to the master that is not anyone's move and leaves no trace. */
-export const asidePrompt = (game: Game, question: string, contextTokens: number): Message[] => {
+/** The game so far with a one-off task instead of the usual one. */
+const sideTask = (game: Game, task: string, contextTokens: number): Message[] => {
   const messages = buildPrompt(game, contextTokens);
   const last = messages[messages.length - 1];
-  const ask = `Игроки спрашивают вне игры: «${question}». Это не ход героя. Ответь коротко и прямо, историю не продолжай, тайны сюжета не раскрывай, команды с @ не пиши.`;
-  return [...messages.slice(0, -1), {...last, content: last.content.replace(turnTask(game), () => ask)}];
+  return [...messages.slice(0, -1), {...last, content: last.content.replace(turnTask(game), () => task)}];
 };
+
+/** A question to the master that is not anyone's move and leaves no trace. */
+export const asidePrompt = (game: Game, question: string, contextTokens: number): Message[] =>
+  sideTask(
+    game,
+    `Игроки спрашивают вне игры: «${question}». Это не ход героя. Ответь коротко и прямо, историю не продолжай, тайны сюжета не раскрывай, команды с @ не пиши.`,
+    contextTokens,
+  );
+
+export const epiloguePrompt = (game: Game, contextTokens: number): Message[] =>
+  sideTask(
+    game,
+    'Приключение окончено. Напиши эпилог в 5–8 предложениях: чем всё кончилось и что стало с каждым героем. Команды с @ не пиши.',
+    contextTokens,
+  );

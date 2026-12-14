@@ -1,4 +1,6 @@
 import {addEnemy, advance, endCombat, inCombat} from './combat';
+import {deathSave} from './death';
+import type {Rng} from './dice';
 import {addEntry} from './log';
 import {addXp, adjustedDc, applyHp, resolveCheck, clamp, ABILITIES, CheckResult} from './rules';
 import {parseReply} from './protocol';
@@ -42,6 +44,7 @@ export const newGame = (
   scenes: plan?.scenes ?? [],
   scene: 0,
   enemies: [],
+  gold: 10 * heroes.length,
 });
 
 const findHero = (heroes: Hero[], name: string): number => {
@@ -55,16 +58,21 @@ const findHero = (heroes: Hero[], name: string): number => {
   return heroes.findIndex(h => h.name.toLowerCase().startsWith(stem));
 };
 
-/** Moves the turn to the next hero who is still standing. */
-export const nextTurn = (game: Game): Game => {
+/**
+ * Moves the turn to the next hero who is still standing. The fallen ones
+ * passed on the way throw for their lives.
+ */
+export const nextTurn = (game: Game, rng?: Rng): Game => {
   const n = game.heroes.length;
+  let next = game;
   for (let step = 1; step <= n; step++) {
     const i = (game.activeHero + step) % n;
-    if (game.heroes[i].hp > 0) {
-      return {...game, activeHero: i, turn: game.turn + 1};
+    next = deathSave(next, i, rng);
+    if (next.heroes[i].hp > 0) {
+      return {...next, activeHero: i, turn: game.turn + 1};
     }
   }
-  return {...game, turn: game.turn + 1};
+  return {...next, turn: game.turn + 1};
 };
 
 /** Puts a model reply into the game. All numbers are computed here. */
@@ -149,6 +157,22 @@ export const applyReply = (game: Game, raw: string): Game => {
         next = {...next, quests: [...quests, {title: command.title, done: false}].slice(-12)};
         next = addEntry(next, 'system', '', `Новое задание: ${command.title}`);
       }
+      continue;
+    }
+    if (command.type === 'gold') {
+      // Loot from a fight is already counted by the app.
+      if (!counted) {
+        const before = next.gold ?? 0;
+        const gold = Math.max(0, before + clamp(command.delta, -200, 200));
+        if (gold !== before) {
+          next = {...next, gold};
+          next = addEntry(next, 'system', '', `Монеты отряда: ${gold > before ? '+' : ''}${gold - before} (всего ${gold})`);
+        }
+      }
+      continue;
+    }
+    if (command.type === 'shop') {
+      next = {...next, shop: next.location};
       continue;
     }
     if (command.type === 'scene') {

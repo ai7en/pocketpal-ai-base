@@ -1,10 +1,11 @@
 import React, {useEffect, useState} from 'react';
 import {Pressable, ScrollView, Text, View} from 'react-native';
 import {observer} from 'mobx-react';
-import {DrawerActions, useNavigation} from '@react-navigation/native';
+import {DrawerActions, useIsFocused, useNavigation} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {KeyboardAvoidingView} from 'react-native-keyboard-controller';
 
+import {acquireKeepAwake} from '../../utils/keepAwake';
 import {dndStore} from '../store';
 import {Body, Button, s, Title, usePalette} from './components';
 import {GameTab} from './GameTab';
@@ -22,6 +23,10 @@ export const GameMasterScreen = observer(() => {
   const navigation = useNavigation();
   const [tab, setTab] = useState(0);
   const game = dndStore.game;
+  const playing = useIsFocused() && !!game;
+
+  // The screen stays on while the table is playing.
+  useEffect(() => (playing ? acquireKeepAwake() : undefined), [playing]);
 
   useEffect(() => {
     dndStore.load();

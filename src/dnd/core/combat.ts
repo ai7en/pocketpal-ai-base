@@ -1,3 +1,4 @@
+import {deathSave} from './death';
 import {roll, Rng} from './dice';
 import {addEntry} from './log';
 import {addXp, applyHp, bonus, classOf, modifier} from './rules';
@@ -54,9 +55,15 @@ export const endCombat = (game: Game): Game => ({...game, enemies: [], order: []
 
 const victory = (game: Game): Game => {
   const total = (game.enemies ?? []).reduce((sum, e) => sum + TIERS[e.tier].xp, 0);
+  const coins = (game.enemies ?? []).reduce((sum, e) => sum + TIERS[e.tier].gold, 0);
   const share = Math.round(total / Math.max(1, game.heroes.length));
-  const heroes = game.heroes.map(h => addXp(h, share));
-  return addEntry(endCombat({...game, heroes}), 'system', '', `Победа! Каждый получает ${share} опыта.`);
+  const heroes = game.heroes.map(h => (h.dead ? h : addXp(h, share)));
+  return addEntry(
+    endCombat({...game, heroes, gold: (game.gold ?? 0) + coins}),
+    'system',
+    '',
+    `Победа! Каждый получает ${share} опыта, в кошельке отряда +${coins} монет.`,
+  );
 };
 
 const enemyStrike = (game: Game, enemy: Enemy, rng?: Rng): Game => {
@@ -95,8 +102,9 @@ export const advance = (game: Game, rng?: Rng): Game => {
     slot = (slot + 1) % order.length;
     const [kind, id] = order[slot].split(':');
     if (kind === 'h') {
-      const i = next.heroes.findIndex(h => h.id === id && h.hp > 0);
-      if (i >= 0) {
+      const i = next.heroes.findIndex(h => h.id === id);
+      next = deathSave(next, i, rng);
+      if (i >= 0 && next.heroes[i].hp > 0) {
         return {...next, slot, activeHero: i, turn: next.turn + 1};
       }
     } else {

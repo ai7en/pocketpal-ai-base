@@ -8,15 +8,16 @@ import type {CampaignInfo} from './campaigns';
 import {attack, choosePerk, rest, consumeItem, castSkill} from './core/actions';
 import {addChronicle, CHRONICLE_TOKENS, chroniclePrompt, unrecorded} from './core/chronicle';
 import {inCombat} from './core/combat';
-import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
+import {buy} from './core/shop';
+import {addEntry, applyReply, applyRoll, newGame, nextTurn} from './core/engine';
 import type {Adventure, ReadyHero} from './core/presets';
-import {asidePrompt, buildPrompt, replyTokens} from './core/prompt';
+import {asidePrompt, buildPrompt, epiloguePrompt, replyTokens} from './core/prompt';
 import type {Message} from './core/prompt';
 import {parseReply, visibleText} from './core/protocol';
 import {MAX_PLAYERS, newHero} from './core/rules';
 import {chunkStory} from './core/story';
 import type {Ability, Difficulty, Game, Hero, Length, Loyalty, Plan, Tone} from './core/types';
-import {addAnalysis, analysisParts, analysisPrompt, emptyPlan, exportText, isRepeat} from './core/world';
+import {addAnalysis, analysisParts, analysisPrompt, emptyPlan, exportText, isRepeat, markRealDie} from './core/world';
 import {diceFeedback, setAmbience} from './effects';
 import type {Ambience} from './effects';
 import type {ThemeId} from './ui/theme';
@@ -46,6 +47,11 @@ class DndStore {
   soundsOn = true;
   ambience: Ambience = 'none';
   passPhone = false;
+  textScale = 1;
+  /** Show "where we stopped" after a game is brought back. */
+  recap = false;
+  /** The epilogue is being written. */
+  ending = false;
   campaigns: CampaignInfo[] = [];
   /** The line being typed; other screens may fill it. */
   draft = '';
@@ -103,6 +109,8 @@ class DndStore {
           this.soundsOn = data.soundsOn ?? this.soundsOn;
           this.passPhone = data.passPhone ?? this.passPhone;
           this.ambience = data.ambience ?? this.ambience;
+          this.textScale = data.textScale ?? this.textScale;
+          this.recap = !!this.game?.chronicle?.length;
         });
         setAmbience(this.ambience);
       }
@@ -159,6 +167,7 @@ class DndStore {
       soundsOn: this.soundsOn,
       passPhone: this.passPhone,
       ambience: this.ambience,
+      textScale: this.textScale,
     });
     // Write beside the save and rename, so a killed app keeps the old one.
     this.saving = this.saving
@@ -177,7 +186,7 @@ class DndStore {
       Pick<
         DndStore,
         | 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn' | 'chronicleOn'
-        | 'length' | 'tone' | 'narrator' | 'soundsOn' | 'passPhone' | 'ambience'
+        | 'length' | 'tone' | 'narrator' | 'soundsOn' | 'passPhone' | 'ambience' | 'textScale'
       >
     >,
   ): void {
@@ -257,7 +266,8 @@ class DndStore {
       return;
     }
     this.session++;
-    const rested = this.heroes.map(h => ({...h, hp: h.maxHp, used: {}}));
+    const rested = this.heroes.map(h => ({...h, hp: h.maxHp, used: {}, dead: false, dying: undefined}));
+    this.recap = false;
     this.game = newGame(
       this.title,
       this.difficulty,
@@ -286,22 +296,27 @@ class DndStore {
 
   send(text: string): void {
     const game = this.game;
-    if (!game || this.busy || !text.trim()) {
+    // A requested roll has to be made before anyone moves on.
+    if (!game || this.busy || game.pending || !text.trim()) {
       return;
     }
     const hero = game.heroes[game.activeHero];
-    // Answering in words instead of rolling drops the requested check.
-    this.game = addEntry({...game, pending: null}, 'player', hero.name, text.trim());
+    if (hero.hp <= 0) {
+      return;
+    }
+    this.recap = false;
+    this.game = addEntry(game, 'player', hero.name, text.trim());
     this.save();
     this.generate();
   }
 
   /** Applies what the app settles itself; true when the master must tell it. */
-  private resolve(next: Game): void {
+  private resolve(result: Game, real = false): void {
     const before = this.game!;
-    if (next === before) {
+    if (result === before) {
       return;
     }
+    const next = real ? markRealDie(before, result) : result;
     this.game = next;
     this.save();
     if (next.resolved && next.log.length > before.log.length && (inCombat(before) || next.resolved === 'rest')) {
@@ -309,15 +324,20 @@ class DndStore {
     }
   }
 
-  attack(enemyId: number, die: number): void {
+  attack(enemyId: number, die: number, real = false): void {
     if (this.game && !this.busy && !this.game.pending) {
-      this.resolve(attack(this.game, enemyId, die));
+      this.resolve(attack(this.game, enemyId, die), real);
     }
   }
 
-  castSkill(heroId: string, skillId: string, target: {enemyId?: number; heroId?: string; die?: number}): void {
+  castSkill(
+    heroId: string,
+    skillId: string,
+    target: {enemyId?: number; heroId?: string; die?: number},
+    real = false,
+  ): void {
     if (this.game && !this.busy && !this.game.pending) {
-      this.resolve(castSkill(this.game, heroId, skillId, target));
+      this.resolve(castSkill(this.game, heroId, skillId, target), real);
     }
   }
 
@@ -330,6 +350,67 @@ class DndStore {
   rest(): void {
     if (this.game && !this.busy) {
       this.resolve(rest(this.game));
+    }
+  }
+
+  buy(heroId: string, ware: string): void {
+    if (this.game && !this.busy) {
+      this.game = buy(this.game, heroId, ware);
+      this.save();
+    }
+  }
+
+  /** The turn of a hero who cannot act; the fallen throw for their lives. */
+  passTurn(): void {
+    const game = this.game;
+    if (game && !this.busy && !game.pending && !inCombat(game)) {
+      this.game = nextTurn(game);
+      this.save();
+    }
+  }
+
+  closeRecap(): void {
+    this.recap = false;
+  }
+
+  async writeEpilogue(): Promise<void> {
+    const game = this.game;
+    if (!game || this.busy) {
+      return;
+    }
+    const session = ++this.session;
+    this.lease?.abort();
+    this.busy = true;
+    this.ending = true;
+    this.error = '';
+    stopSpeaking();
+    try {
+      const reply = await this.complete(epiloguePrompt(game, this.contextSize()), 700);
+      if (session !== this.session || !this.game) {
+        return;
+      }
+      const text = reply === null ? '' : visibleText(reply);
+      runInAction(() => {
+        if (text) {
+          this.game = {...this.game!, epilogue: text};
+          this.save();
+        } else {
+          this.error = reply === null ? 'Модель не загружена.' : 'Модель вернула пустой ответ.';
+        }
+      });
+    } catch (error) {
+      if (session === this.session) {
+        runInAction(() => {
+          this.error = `Ошибка генерации: ${error instanceof Error ? error.message : String(error)}`;
+        });
+      }
+    } finally {
+      runInAction(() => {
+        this.ending = false;
+        if (session === this.session) {
+          this.busy = false;
+        }
+      });
     }
   }
 
@@ -527,6 +608,7 @@ class DndStore {
         this.restore(data);
         this.campaigns = list;
         this.aside = '';
+        this.recap = !!this.game?.chronicle?.length;
         this.save();
       });
     } catch (error) {
@@ -545,20 +627,13 @@ class DndStore {
     });
   }
 
-  skipCheck(): void {
-    if (this.game?.pending && !this.busy) {
-      this.game = {...this.game, pending: null};
-      this.save();
-    }
-  }
-
-  submitRoll(die: number): void {
+  submitRoll(die: number, real = false): void {
     if (!this.game || this.busy) {
       return;
     }
     const rolled = applyRoll(this.game, die);
     if (rolled) {
-      this.game = rolled.game;
+      this.game = real ? markRealDie(this.game, rolled.game) : rolled.game;
       this.save();
       this.generate();
     }

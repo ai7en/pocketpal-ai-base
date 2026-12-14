@@ -53,13 +53,14 @@ export interface EnemyKind {
   dice: Dice;
   plus: number;
   xp: number;
+  gold: number;
 }
 
 export const TIERS: Record<Tier, EnemyKind> = {
-  weak: {name: 'слабый', hp: 7, armor: 11, hit: 3, dice: [1, 6], plus: 0, xp: 50},
-  medium: {name: 'средний', hp: 15, armor: 13, hit: 4, dice: [1, 8], plus: 1, xp: 100},
-  strong: {name: 'сильный', hp: 30, armor: 14, hit: 5, dice: [2, 6], plus: 2, xp: 200},
-  boss: {name: 'главный', hp: 55, armor: 16, hit: 6, dice: [2, 8], plus: 3, xp: 500},
+  weak: {name: 'слабый', hp: 7, armor: 11, hit: 3, dice: [1, 6], plus: 0, xp: 50, gold: 3},
+  medium: {name: 'средний', hp: 15, armor: 13, hit: 4, dice: [1, 8], plus: 1, xp: 100, gold: 8},
+  strong: {name: 'сильный', hp: 30, armor: 14, hit: 5, dice: [2, 6], plus: 2, xp: 200, gold: 20},
+  boss: {name: 'главный', hp: 55, armor: 16, hit: 6, dice: [2, 8], plus: 3, xp: 500, gold: 60},
 };
 
 export interface Consumable {

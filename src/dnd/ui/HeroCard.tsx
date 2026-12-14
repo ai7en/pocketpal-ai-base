@@ -22,7 +22,11 @@ export const HeroCard = observer(({hero, onRemove}: {hero: Hero; onRemove?: () =
   const game = dndStore.game;
   const fighting = !!game && inCombat(game);
   const update = (patch: Partial<Hero>) => dndStore.updateHero(hero.id, patch);
-  const hp = (delta: number) => update({hp: Math.max(0, Math.min(hero.maxHp, hero.hp + delta))});
+  // A correction by hand may also undo a death the app got wrong.
+  const hp = (delta: number) => {
+    const value = Math.max(0, Math.min(hero.maxHp, hero.hp + delta));
+    update(value > 0 ? {hp: value, dead: false, dying: undefined} : {hp: value});
+  };
 
   const photo = async () => {
     // The picker copies into the cache, which Android may clear; the drawn
@@ -43,7 +47,10 @@ export const HeroCard = observer(({hero, onRemove}: {hero: Hero; onRemove?: () =
           <Body muted small>
             {hero.race}, {hero.heroClass} {hero.level} ур.{hero.player ? ` · игрок ${hero.player}` : ''}
           </Body>
-          <Body bold>Здоровье {hero.hp}/{hero.maxHp}</Body>
+          <Body bold>
+            Здоровье {hero.hp}/{hero.maxHp}
+            {hero.dead ? ' · погиб' : hero.hp <= 0 ? ' · без сознания' : ''}
+          </Body>
           <Body small>Защита {hero.armor} · опыт {hero.xp}</Body>
         </View>
       </View>

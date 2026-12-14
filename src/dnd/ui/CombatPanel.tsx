@@ -27,6 +27,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
   const bonus = attackBonus(hero);
   const disabled = dndStore.busy || hero.hp <= 0 || (!!typed && !manual);
 
+  const real = !!manual;
   /** The number from a real die, or a throw in the app. */
   const die = () => {
     if (manual) {
@@ -37,11 +38,12 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
     return roll(20);
   };
   const cast = (skill: Skill) =>
-    dndStore.castSkill(hero.id, skill.id, {
-      enemyId: enemy.id,
-      heroId: patient || hero.id,
-      die: skill.kind === 'strike' ? die() : undefined,
-    });
+    dndStore.castSkill(
+      hero.id,
+      skill.id,
+      {enemyId: enemy.id, heroId: patient || hero.id, die: skill.kind === 'strike' ? die() : undefined},
+      skill.kind === 'strike' && real,
+    );
   const heals = skillsLeft(hero).some(x => x.skill.kind === 'heal' && !x.skill.self && x.left);
 
   return (
@@ -59,7 +61,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
         <Chips options={foes.map(f => ({id: String(f.id), label: f.name}))} value={String(enemy.id)} onChange={id => setTarget(Number(id))} />
       )}
       <Field placeholder="Число с настоящего d20 (можно не заполнять)" keyboardType="number-pad" value={typed} onChangeText={setTyped} maxLength={2} />
-      <Button main label={`Атаковать (d20 ${bonus >= 0 ? '+' : ''}${bonus})`} onPress={() => dndStore.attack(enemy.id, die())} disabled={disabled} />
+      <Button main label={`Атаковать (d20 ${bonus >= 0 ? '+' : ''}${bonus})`} onPress={() => dndStore.attack(enemy.id, die(), real)} disabled={disabled} />
       {heals && (
         <>
           <Body muted small>Кого лечить</Body>

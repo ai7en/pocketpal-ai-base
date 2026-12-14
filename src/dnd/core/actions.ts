@@ -58,14 +58,14 @@ export const castSkill = (
   }
   if (skill.kind === 'heal') {
     const patient = game.heroes.find(h => h.id === (skill.self ? heroId : target.heroId ?? heroId));
-    if (!patient || patient.hp >= patient.maxHp) {
+    if (!patient || patient.dead || patient.hp >= patient.maxHp) {
       return game;
     }
     const amount = Math.max(1, rollDice(skill.dice, rng) + (skill.plus ? modifier(hero.abilities[skill.plus]) : 0));
     const healed = applyHp(patient, amount, game.difficulty, game.loyalty);
     const spent = spend(game, heroId, skill);
     const next = addEntry(
-      {...spent, heroes: spent.heroes.map(h => (h.id === patient.id ? {...h, hp: healed.hp, stats: healed.stats} : h))},
+      {...spent, heroes: spent.heroes.map(h => (h.id === patient.id ? healed : h))},
       'system',
       '',
       `${hero.name}: ${skill.name}, ${patient.name} +${healed.hp - patient.hp} здоровья (${healed.hp}/${healed.maxHp}).`,
@@ -88,7 +88,7 @@ export const consumeItem = (game: Game, heroId: string, item: string, rng?: Rng)
   const hero = game.heroes[index];
   const kind = consumable(item);
   const at = hero?.items.indexOf(item) ?? -1;
-  if (!kind || at < 0) {
+  if (!kind || at < 0 || hero.dead) {
     return game;
   }
   const fighting = inCombat(game);
@@ -120,8 +120,11 @@ export const rest = (game: Game): Game => {
     return game;
   }
   const heroes = game.heroes.map(h => {
+    if (h.dead) {
+      return h;
+    }
     const hp = Math.min(h.maxHp, Math.max(0, h.hp) + Math.ceil(h.maxHp / 2));
-    return {...h, used: {}, hp, stats: {...h.stats, healed: h.stats.healed + hp - h.hp}};
+    return {...h, used: {}, dying: undefined, hp, stats: {...h.stats, healed: h.stats.healed + hp - h.hp}};
   });
   const next = addEntry({...game, heroes, lastRest: game.turn}, 'system', '', 'Отряд устраивает привал: силы и умения восстановлены.');
   return {...next, acted: false, resolved: 'rest'};

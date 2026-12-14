@@ -20,6 +20,12 @@ export const voiceLabel = (id: string): string => `${id.startsWith('F') ? 'Же�
 /** Choices that can also be changed in the middle of a game. */
 export const GameSettings = observer(() => (
   <>
+    <Body accent small bold>Размер текста</Body>
+    <Chips
+      options={[{id: '1', label: 'Обычный'}, {id: '1.15', label: 'Крупный'}, {id: '1.3', label: 'Очень крупный'}]}
+      value={String(dndStore.textScale)}
+      onChange={id => dndStore.setSetup({textScale: Number(id)})}
+    />
     <Body accent small bold>Длина рассказа</Body>
     <Chips options={toOptions(LENGTHS)} value={dndStore.length} onChange={id => dndStore.setSetup({length: id as Length})} />
     <Body accent small bold>Тон</Body>
