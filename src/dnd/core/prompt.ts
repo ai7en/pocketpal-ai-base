@@ -126,7 +126,9 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
   const system = parts.join('\n\n');
   const closing = `(Для мастера.\n${extraRule}${state(game)}\n${turnTask(game)})`;
 
-  let left = budget - system.length - closing.length;
+  const records = game.chronicle ?? [];
+  const recordRoom = records.length ? Math.floor(budget * 0.12) : 0;
+  let left = budget - system.length - closing.length - recordRoom;
   let start = game.log.length;
   while (start > 0) {
     const size = turn(game.log[start - 1]).content.length + 1;
@@ -159,5 +161,21 @@ export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
     push({...m, content: m.content.slice(-Math.max(200, Math.floor(budget / 3)))});
   }
   push({role: 'user', content: closing});
-  return [{role: 'system', content: system}, ...messages];
+
+  // Only what has dropped out of the dialogue is worth recalling; the newest
+  // records win when there is no room for all of them.
+  const firstKept = game.log[start]?.id ?? 0;
+  const recalled: string[] = [];
+  let room = recordRoom;
+  for (const record of records.filter(r => r.from < firstKept).reverse()) {
+    room -= record.text.length + 1;
+    if (room < 0) {
+      break;
+    }
+    recalled.unshift(record.text);
+  }
+  const memory = recalled.length
+    ? `\n\nЛЕТОПИСЬ (что было раньше; помни это, но не пересказывай):\n${recalled.join('\n')}`
+    : '';
+  return [{role: 'system', content: system + memory}, ...messages];
 };

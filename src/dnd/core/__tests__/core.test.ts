@@ -1,5 +1,7 @@
+import {addChronicle, chroniclePrompt, unrecorded} from '../chronicle';
 import {parseManualRoll, rollAbility} from '../dice';
 import {addEntry, applyReply, applyRoll, newGame} from '../engine';
+import {modelId, MODELS, recommendModel} from '../models';
 import {buildPrompt} from '../prompt';
 import {parseReply, visibleText} from '../protocol';
 import {applyHp, newHero} from '../rules';
@@ -116,5 +118,35 @@ describe('dnd core', () => {
     long = addEntry(long, 'player', 'Мира', 'начинаю плавание под водой');
     const messages = buildPrompt(long, 4096);
     expect(messages[messages.length - 1].content.includes('Из правил:')).toBe(true);
+  });
+
+  it('keeps a chronicle apart and recalls it once events leave the dialogue', () => {
+    let game = newGame('t', 'normal', 'fair', party(), []);
+    for (let i = 0; i < 3; i++) {
+      game = addEntry(game, 'player', 'Мира', `иду ${i}`);
+      game = applyReply(game, `Событие ${i}. ${'Туман. '.repeat(20)}`);
+    }
+    const fresh = unrecorded(game)!;
+    expect(fresh.length).toBe(6);
+    const asked = chroniclePrompt(game, fresh, 4096);
+    const usual = buildPrompt(game, 4096);
+    expect(asked.slice(0, -1)).toEqual(usual.slice(0, -1));
+    game = addChronicle(game, fresh, 'Летопись: Мира нашла брод.');
+    expect(game.chronicle![0].text).toBe('Мира нашла брод.');
+    expect(unrecorded(game)).toBe(null);
+    expect(game.log.some(e => e.text.includes('нашла брод'))).toBe(false);
+    // Still in the dialogue: not repeated. Pushed out of it: recalled.
+    expect(buildPrompt(game, 4096)[0].content).not.toContain('нашла брод');
+    for (let i = 0; i < 20; i++) {
+      game = addEntry(game, 'player', 'Мира', 'жду '.repeat(60));
+      game = applyReply(game, 'Тишина. '.repeat(60));
+    }
+    expect(buildPrompt(game, 2048)[0].content).toContain('нашла брод');
+  });
+
+  it('advises a model by the phone memory', () => {
+    const advised = (gib: number) => recommendModel(gib * 1024 ** 3).key;
+    expect([3.6, 5.5, 7.4, 11.2].map(advised)).toEqual(['light', 'middle', 'better', 'large']);
+    expect(new Set(MODELS.map(modelId)).size).toBe(4);
   });
 });

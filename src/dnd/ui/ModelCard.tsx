@@ -1,38 +1,38 @@
-import React, {useState} from 'react';
-import {Alert} from 'react-native';
+import React, {useEffect, useState} from 'react';
+import {Alert, View} from 'react-native';
 import {observer} from 'mobx-react';
+import DeviceInfo from 'react-native-device-info';
 
 import {fetchGGUFSpecs, fetchModelFilesDetails} from '../../api/hf';
 import {urls} from '../../config/urls';
 import {modelStore} from '../../store';
-import type {HuggingFaceModel} from '../../utils/types';
+import {ModelType} from '../../utils/types';
+import type {HuggingFaceModel, Model} from '../../utils/types';
+import {modelId, MODELS, recommendModel} from '../core/models';
+import type {DndModel} from '../core/models';
+import {dndStore} from '../store';
 import {Body, Button, Card, Title} from './components';
 
-const REPO = 'unsloth/gemma-4-E2B-it-GGUF';
-/** The middle choice: for phones with about 6 GB of memory. */
-const FILE = 'gemma-4-E2B-it-Q3_K_M.gguf';
-const ID = `${REPO}/${FILE}`;
-
-const download = async () => {
-  const files = await fetchModelFilesDetails(REPO);
-  const found = files.find(f => f.path === FILE);
+const download = async ({repo, file}: DndModel) => {
+  const files = await fetchModelFilesDetails(repo);
+  const found = files.find(f => f.path === file);
   if (!found) {
-    throw new Error(`Файл ${FILE} не найден в репозитории модели.`);
+    throw new Error(`Файл ${file} не найден в репозитории модели.`);
   }
   // The specs only improve the model's description; the download works without.
-  const specs = await fetchGGUFSpecs(REPO).catch(() => undefined);
+  const specs = await fetchGGUFSpecs(repo).catch(() => undefined);
   const modelFile = {
-    rfilename: FILE,
+    rfilename: file,
     size: found.lfs?.size ?? found.size,
     oid: found.oid,
     lfs: found.lfs,
-    url: urls.modelDownloadFile(REPO, FILE),
+    url: urls.modelDownloadFile(repo, file),
   };
   const hfModel = {
-    id: REPO,
-    model_id: REPO,
-    author: 'unsloth',
-    url: `https://huggingface.co/${REPO}`,
+    id: repo,
+    model_id: repo,
+    author: repo.split('/')[0],
+    url: `https://huggingface.co/${repo}`,
     tags: [],
     siblings: [modelFile],
     specs,
@@ -40,56 +40,110 @@ const download = async () => {
   await modelStore.downloadHFModel(hfModel, modelFile);
 };
 
-/** One button that takes the recommended model from nothing to ready. */
-export const ModelCard = observer(() => {
+const load = (model: Model) => {
+  // The game needs more room than the chat default of 2048 tokens.
+  if (modelStore.contextInitParams.n_ctx < 4096) {
+    modelStore.setNContext(4096);
+  }
+  return modelStore.selectModel(model);
+};
+
+const attempt = async (work: () => Promise<unknown>) => {
+  try {
+    await work();
+  } catch (error) {
+    Alert.alert('Не получилось', error instanceof Error ? error.message : String(error));
+  }
+};
+
+const confirmDelete = (model: Model, name: string) =>
+  Alert.alert('Удалить файл модели?', `${name} придётся скачивать заново.`, [
+    {text: 'Отмена', style: 'cancel'},
+    {text: 'Удалить', style: 'destructive', onPress: () => attempt(() => modelStore.deleteModel(model))},
+  ]);
+
+/** Download, load and remove one offered model. */
+const Option = observer(({option, recommended}: {option: DndModel; recommended: boolean}) => {
   const [starting, setStarting] = useState(false);
-  const model = modelStore.models.find(m => m.id === ID);
-  const active = modelStore.activeModel;
-  const progress = modelStore.models.length ? modelStore.getDownloadProgress(ID) : 0;
-  const downloading = !!model && modelStore.isDownloading(ID);
+  const id = modelId(option);
+  const model = modelStore.models.find(m => m.id === id);
+  const active = modelStore.activeModel?.id === id;
+  const downloading = !!model && modelStore.isDownloading(id);
 
   const run = async (work: () => Promise<unknown>) => {
     setStarting(true);
-    try {
-      await work();
-    } catch (error) {
-      Alert.alert('Не получилось', error instanceof Error ? error.message : String(error));
-    } finally {
-      setStarting(false);
-    }
+    await attempt(work);
+    setStarting(false);
   };
 
-  const load = () => {
-    // The game needs more room than the chat default of 2048 tokens.
-    if (modelStore.contextInitParams.n_ctx < 4096) {
-      modelStore.setNContext(4096);
-    }
-    return modelStore.selectModel(model!);
-  };
+  return (
+    <Card alt>
+      <Body bold>{option.name} · {option.size}</Body>
+      {recommended && <Body accent small bold>Советуем для этого телефона</Body>}
+      <Body small>Скорость: {option.speed.toLowerCase()}</Body>
+      <Body small>{option.quality}</Body>
+      <Body muted small>Подходит: {option.phone.toLowerCase()}</Body>
+      {downloading ? (
+        <>
+          <Body>Скачивается: {Math.round(modelStore.getDownloadProgress(id))}%</Body>
+          <Button label="Отменить" onPress={() => modelStore.cancelDownload(id)} />
+        </>
+      ) : model?.isDownloaded ? (
+        <>
+          {active ? (
+            <Body accent bold>Загружена и готова к игре</Body>
+          ) : (
+            <Button main label="Загрузить" onPress={() => run(() => load(model))} disabled={starting || modelStore.isContextLoading} />
+          )}
+          {!active && <Button label="Удалить файл" onPress={() => confirmDelete(model, option.name)} />}
+        </>
+      ) : (
+        <Button main={recommended} label="Скачать" onPress={() => run(() => download(option))} disabled={starting} />
+      )}
+    </Card>
+  );
+});
+
+export const ModelCard = observer(({expanded}: {expanded?: boolean}) => {
+  const [open, setOpen] = useState(!!expanded);
+  const [memory, setMemory] = useState(0);
+  useEffect(() => {
+    DeviceInfo.getTotalMemory().then(setMemory, () => {});
+  }, []);
+
+  const active = modelStore.activeModel;
+  const advised = memory ? recommendModel(memory) : MODELS[1];
+  // Collapsed, one card is enough: the one in use, or the one advised.
+  const current =
+    MODELS.find(m => modelId(m) === active?.id) ??
+    MODELS.find(m => modelStore.isDownloading(modelId(m))) ??
+    advised;
+  const others = modelStore.models.filter(
+    m => m.isDownloaded && m.modelType !== ModelType.PROJECTION && !MODELS.some(o => modelId(o) === m.id),
+  );
+  const slow = dndStore.tokensPerSecond > 0 && dndStore.tokensPerSecond < 4;
 
   return (
     <Card>
       <Title>Модель мастера</Title>
+      {!!memory && <Body muted small>Память телефона: около {(memory / 1024 ** 3).toFixed(1)} ГБ</Body>}
       {active && <Body muted small>Сейчас загружена: {active.name}</Body>}
-      {modelStore.isContextLoading ? (
-        <Body>Модель загружается в память…</Body>
-      ) : downloading ? (
-        <>
-          <Body>Скачивается: {Math.round(progress)}%</Body>
-          <Button label="Отменить" onPress={() => modelStore.cancelDownload(ID)} />
-        </>
-      ) : model?.isDownloaded ? (
-        active?.id === ID ? (
-          <Body accent bold>Модель готова к игре</Body>
-        ) : (
-          <Button main label="Загрузить Gemma 4 E2B" onPress={() => run(load)} disabled={starting} />
-        )
-      ) : (
-        <>
-          <Body muted small>Gemma 4 E2B, около 2,5 ГБ. Лучше скачивать по Wi-Fi.</Body>
-          <Button main label="Скачать модель" onPress={() => run(download)} disabled={starting} />
-        </>
+      {modelStore.isContextLoading && <Body>Модель загружается в память…</Body>}
+      {slow && <Body accent small>Ответы пишутся медленно. Попробуйте модель на ступень легче.</Body>}
+      {(open ? MODELS : [current]).map(option => (
+        <Option key={option.key} option={option} recommended={option.key === advised.key} />
+      ))}
+      {open && (
+        <View style={{gap: 8}}>
+          <Body muted small>Как выбирать: память решает, запустится ли модель, а процессор решает, как быстро она пишет.</Body>
+          <Body muted small>Snapdragon 7 и 8, Dimensity 8000 и 9000: берите совет по памяти. Snapdragon 4 и 6, Helio, Unisoc: лучше на ступень легче.</Body>
+          <Body muted small>Перед игрой закройте другие приложения и выключите энергосбережение. Скачивайте по Wi-Fi.</Body>
+          {others.map(m => (
+            <Button key={m.id} label={active?.id === m.id ? `${m.name} (загружена)` : `Загрузить ${m.name}`} onPress={() => attempt(() => load(m))} disabled={active?.id === m.id} />
+          ))}
+        </View>
       )}
+      <Button label={open ? 'Свернуть' : 'Выбрать другую модель'} onPress={() => setOpen(!open)} />
     </Card>
   );
 });

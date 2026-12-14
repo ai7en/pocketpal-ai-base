@@ -2,6 +2,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import {makeAutoObservable, observable, runInAction} from 'mobx';
 
 import {modelStore} from '../store';
+import {addChronicle, CHRONICLE_TOKENS, chroniclePrompt, unrecorded} from './core/chronicle';
 import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
 import {buildPrompt, REPLY_TOKENS} from './core/prompt';
 import type {Message} from './core/prompt';
@@ -25,6 +26,7 @@ class DndStore {
   guideName = '';
   themeId: ThemeId = 'tavern';
   voiceOn = true;
+  chronicleOn = true;
 
   loaded = false;
   busy = false;
@@ -32,8 +34,11 @@ class DndStore {
   error = '';
   /** How fast the last reply was written, for the statistics screen. */
   speed = '';
+  tokensPerSecond = 0;
   /** Hero whose backstory is being written, and why it failed if it did. */
   writingFor = '';
+  /** A chronicle record is being written; the game does not wait for it. */
+  chronicling = false;
   backstoryError: {id: string; text: string} | null = null;
 
   private saving: Promise<void> = Promise.resolve();
@@ -71,6 +76,7 @@ class DndStore {
           this.guideName = data.guideName ?? '';
           this.themeId = data.themeId ?? this.themeId;
           this.voiceOn = data.voiceOn ?? this.voiceOn;
+          this.chronicleOn = data.chronicleOn ?? this.chronicleOn;
         });
       }
     } catch (error) {
@@ -93,6 +99,7 @@ class DndStore {
       guideName: this.guideName,
       themeId: this.themeId,
       voiceOn: this.voiceOn,
+      chronicleOn: this.chronicleOn,
     });
     // Write beside the save and rename, so a killed app keeps the old one.
     this.saving = this.saving
@@ -106,7 +113,7 @@ class DndStore {
       .catch(error => console.warn('[dnd] could not save', error));
   }
 
-  setSetup(patch: Partial<Pick<DndStore, 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn'>>): void {
+  setSetup(patch: Partial<Pick<DndStore, 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn' | 'chronicleOn'>>): void {
     Object.assign(this, patch);
     if (patch.voiceOn === false) {
       stopSpeaking();
@@ -273,6 +280,7 @@ class DndStore {
       if (onText && t?.predicted_per_second) {
         const seconds = ((t.prompt_ms ?? 0) + (t.predicted_ms ?? 0)) / 1000;
         runInAction(() => {
+          this.tokensPerSecond = t.predicted_per_second!;
           const reused = t.cache_n === undefined ? '' : `, повторно использовано ${t.cache_n} токенов`;
           this.speed = `${t.predicted_per_second!.toFixed(1)} ток/с, ответ за ${Math.round(seconds)} с${reused}`;
         });
@@ -298,6 +306,8 @@ class DndStore {
       return;
     }
     const session = ++this.session;
+    // A chronicle record still being written gives way to the game.
+    this.lease?.abort();
     this.busy = true;
     this.error = '';
     this.streaming = '';
@@ -336,6 +346,8 @@ class DndStore {
       if (this.voiceOn) {
         speakEntries(next.log.slice(before));
       }
+      // The turn is now with the players; write down the past meanwhile.
+      setTimeout(() => this.writeChronicle(), 0);
     } catch (error) {
       if (session === this.session) {
         runInAction(() => {
@@ -349,6 +361,33 @@ class DndStore {
           this.streaming = '';
         });
       }
+    }
+  }
+
+  private async writeChronicle(): Promise<void> {
+    const game = this.game;
+    const fresh = game && unrecorded(game);
+    if (!game || !fresh || !this.chronicleOn || this.busy || this.chronicling) {
+      return;
+    }
+    const session = this.session;
+    this.chronicling = true;
+    try {
+      const reply = await this.complete(chroniclePrompt(game, fresh, this.contextSize()), CHRONICLE_TOKENS);
+      // A player who moved on in the meantime made this record stale.
+      if (reply && session === this.session && this.game) {
+        const next = addChronicle(this.game, fresh, reply);
+        runInAction(() => {
+          this.game = next;
+        });
+        this.save();
+      }
+    } catch (error) {
+      console.warn('[dnd] could not write the chronicle', error);
+    } finally {
+      runInAction(() => {
+        this.chronicling = false;
+      });
     }
   }
 
@@ -368,6 +407,7 @@ class DndStore {
       return;
     }
     const session = ++this.session;
+    this.lease?.abort();
     this.busy = true;
     this.writingFor = id;
     try {

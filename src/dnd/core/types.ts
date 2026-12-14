@@ -70,4 +70,6 @@ export interface Game {
   /** The user's own instructions for the master, cut into pieces. */
   guide?: string[];
   storyPos: number;
+  /** Short records of past events, kept apart from the dialogue. */
+  chronicle?: {from: number; to: number; text: string}[];
 }

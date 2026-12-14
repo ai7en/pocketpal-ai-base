@@ -61,7 +61,7 @@ import {
 } from './src/screens';
 import PalsScreen from './src/screens/PalsScreen';
 import {GameMasterScreen} from './src/dnd/ui/GameMasterScreen';
-import {OnboardingStack} from './src/screens/OnboardingScreens';
+import {WelcomeScreen} from './src/dnd/ui/WelcomeScreen';
 
 // Check if app is in debug mode
 const isDebugMode = __DEV__;
@@ -81,7 +81,7 @@ const DeepLinkHandler = () => {
   return null;
 };
 
-// Branches between the OnboardingStack (first-launch flow) and the main
+// Branches between the welcome screen (first launch) and the main
 // Drawer.Navigator. Both children mount under the same provider tree —
 // switching does NOT remount providers above this point.
 //
@@ -95,7 +95,7 @@ const SwitchPoint: React.FC<SwitchPointProps> = observer(({drawer}) => {
     return null;
   }
   if (!uiStore.hasCompletedOnboarding) {
-    return <OnboardingStack />;
+    return <WelcomeScreen />;
   }
   return <>{drawer}</>;
 });
