@@ -36,6 +36,7 @@ export const addEntry = (
   ...game,
   log: [...game.log, {id: game.nextId, kind, speaker, text}],
   acted: game.acted || kind === 'player',
+  rolled: kind === 'player' ? false : game.rolled,
   nextId: game.nextId + 1,
 });
 
@@ -65,9 +66,20 @@ export const nextTurn = (game: Game): Game => {
 /** Puts a model reply into the game. All numbers are computed here. */
 export const applyReply = (game: Game, raw: string): Game => {
   const {narration, commands} = parseReply(raw);
-  let next: Game = {...game, pending: null};
-  if (narration) {
-    next = addEntry(next, 'gm', 'Мастер', narration);
+  let next: Game = {...game, pending: null, rolled: false};
+  const mayCheck = game.acted && !game.rolled;
+  const asksCheck =
+    mayCheck &&
+    commands.some(c => {
+      const i = c.type === 'check' ? findHero(game.heroes, c.hero) : -1;
+      return i >= 0 && game.heroes[i].hp > 0;
+    });
+  // A question next to a die request reads as two different demands.
+  const told = asksCheck
+    ? narration.replace(/(^|[.!…»]\s+)[^.!?…\n]*\?\s*$/, '$1').trim()
+    : narration;
+  if (told) {
+    next = addEntry(next, 'gm', 'Мастер', told);
   }
   const heroes = [...next.heroes];
   for (const command of commands) {
@@ -98,7 +110,7 @@ export const applyReply = (game: Game, raw: string): Game => {
     }
     const hero = heroes[i];
     if (command.type === 'check') {
-      if (!next.pending && hero.hp > 0) {
+      if (mayCheck && !next.pending && hero.hp > 0) {
         next = {
           ...next,
           activeHero: i,
@@ -168,5 +180,6 @@ export const applyRoll = (game: Game, die: number): {game: Game; result: CheckRe
           ? 'успех'
           : 'провал';
   const text = `${hero.name}, ${check.reason} (${ability}): ${value} на кубике, итог ${result.total} против ${check.dc} — ${verdict}`;
-  return {game: addEntry({...game, heroes, pending: null}, 'system', '', text), result};
+  const after = addEntry({...game, heroes, pending: null}, 'system', '', text);
+  return {game: {...after, rolled: true}, result};
 };

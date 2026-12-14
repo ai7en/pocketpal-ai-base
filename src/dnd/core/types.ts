@@ -58,6 +58,8 @@ export interface Game {
   turn: number;
   /** A player has moved and the master has not finished answering. */
   acted: boolean;
+  /** A die was just rolled; the answer must tell the outcome, not ask again. */
+  rolled?: boolean;
   log: LogEntry[];
   nextId: number;
   pending: Check | null;

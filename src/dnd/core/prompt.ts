@@ -1,4 +1,4 @@
-import {ABILITIES, DIFFICULTIES, LOYALTIES, bonus} from './rules';
+import {DIFFICULTIES, LOYALTIES} from './rules';
 import type {Game, LogEntry} from './types';
 
 /** Rough size of one token of Russian text. Deliberately on the low side. */
@@ -7,79 +7,108 @@ export const REPLY_TOKENS = 500;
 
 export const systemPrompt = (game: Game): string =>
   [
-    'Ты — мастер настольной ролевой игры. Веди игру по-русски, живо и коротко: 2–5 предложений за ход.',
-    'Следуй сюжету из раздела СЮЖЕТ. Не решай за героев, что они делают и говорят.',
-    'Не пересказывай то, что уже произошло, и не повторяй слова игрока: сразу описывай, что случилось дальше.',
+    'Ты — мастер настольной ролевой игры. Отвечай по-русски, 2–4 предложения.',
+    'Игрок пишет, что делает его герой. Ты отвечаешь, что из этого вышло: что герой нашёл, увидел или услышал, кто и как отозвался, что изменилось.',
+    'Каждый ответ добавляет новое и двигает сюжет. Не повторяй действие игрока своими словами и не описывай то же самое второй раз.',
+    'Не решай за героев, что они делают, говорят и чувствуют.',
     LOYALTIES[game.loyalty].prompt,
     `Сложность: ${DIFFICULTIES[game.difficulty].name}.`,
     'Кубики бросает приложение. Не выдумывай результаты бросков и не считай здоровье сам.',
-    'После повествования добавляй служебные строки, каждую с новой строки:',
-    '@SAY имя персонажа мира; реплика',
-    '@CHECK имя героя; СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР; сложность 8–18; что проверяем — если исход действия не очевиден; после этой строки остановись',
-    '@HP имя героя; -5 или +4',
-    '@ITEM имя героя; +предмет или -предмет',
-    '@XP имя героя; 50',
-    '@LOC название места — когда герои пришли в новое место',
+    'Проверку проси редко: только когда действие опасно или может не получиться. Осмотреться, подойти, спросить или взять вещь можно без проверки.',
+    'Служебные строки пиши после рассказа, только когда они нужны, подставляя настоящие значения:',
+    '@CHECK имя; характеристика (одна из СИЛ, ЛОВ, ТЕЛ, ИНТ, МДР, ХАР); число от 8 до 18; что делает герой',
+    '@SAY имя; реплика персонажа мира',
+    '@HP имя; изменение здоровья, например -3',
+    '@ITEM имя; +предмет',
+    '@XP имя; 50',
+    '@LOC название нового места',
     '@FACT важный факт, который нельзя забыть',
-    'Заканчивай ход вопросом к тому герою, чья очередь.',
   ].join('\n');
 
-const party = (game: Game): string =>
+/** What never changes during a game. */
+const cast = (game: Game): string =>
   game.heroes
-    .map(h => {
-      const stats = ABILITIES.map(a => {
-        const b = bonus(h, a.key);
-        return `${a.short} ${b >= 0 ? '+' : ''}${b}`;
-      }).join(', ');
-      return `${h.name} (${h.race}, ${h.heroClass} ${h.level} ур.) здоровье ${h.hp}/${h.maxHp}${h.hp <= 0 ? ' БЕЗ СОЗНАНИЯ' : ''}; ${stats}; вещи: ${h.items.join(', ') || 'нет'}. ${h.backstory.slice(0, 160)}`;
-    })
+    .map(h => `${h.name} — ${h.race}, ${h.heroClass}. ${h.backstory.slice(0, 200)}`)
     .join('\n');
 
-const line = (e: LogEntry): string =>
-  e.kind === 'system' ? `[${e.text}]` : `${e.speaker}: ${e.text}`;
+/** What changes from turn to turn. */
+const state = (game: Game): string => {
+  const lines = game.heroes.map(
+    h =>
+      `${h.name}: здоровье ${h.hp}/${h.maxHp}${h.hp <= 0 ? ' (без сознания)' : ''}, вещи: ${h.items.join(', ') || 'нет'}`,
+  );
+  if (game.location) {
+    lines.push(`Место: ${game.location}`);
+  }
+  if (game.places.length > 1) {
+    lines.push(`Уже были: ${game.places.map(x => x.name).slice(-12).join(', ')}`);
+  }
+  if (game.facts.length) {
+    lines.push(`Помни: ${game.facts.join('; ')}`);
+  }
+  return lines.join('\n');
+};
 
-export interface Prompt {
-  system: string;
-  user: string;
+export interface Message {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
 }
 
-/** The oldest log entry moves in steps of this size, not every turn. */
+const turn = (e: LogEntry): Message => {
+  if (e.kind === 'gm') {
+    return {role: 'assistant', content: e.text};
+  }
+  if (e.kind === 'say') {
+    return {role: 'assistant', content: `${e.speaker}: «${e.text}»`};
+  }
+  if (e.kind === 'player') {
+    return {role: 'user', content: `${e.speaker}: ${e.text}`};
+  }
+  return {role: 'user', content: `[${e.text}]`};
+};
+
+/** What the master is asked to do now, given what happened last. */
+export const turnTask = (game: Game): string => {
+  if (game.log.length === 0) {
+    return 'Начни приключение по сюжету: где герои, что они видят и что происходит прямо сейчас. Добавь @LOC.';
+  }
+  const hero = game.heroes[game.activeHero];
+  if (game.rolled) {
+    return 'Расскажи, чем закончилось это действие с таким результатом броска. Новую проверку не проси.';
+  }
+  const last = game.log[game.log.length - 1];
+  if (last.kind === 'player') {
+    return `Ответь, что происходит в ответ на это действие. Затем спроси ${last.speaker}, что дальше.`;
+  }
+  return `Развивай события: пусть что-то произойдёт. Сейчас ход героя ${hero.name}.`;
+};
+
+/** The oldest remembered entry moves in steps of this size, not every turn. */
 const TRIM_STEP = 4;
 
 /**
- * The model has no memory of its own: every turn gets the sheets, the facts,
- * a piece of the story and as much recent log as fits.
- *
- * The order matters for speed. The engine reuses the work done on a prompt up
- * to the first changed character, so what rarely changes goes first, the log
- * (which only grows) next, and what changes every turn last.
+ * The model has no memory of its own. The story and the heroes go in the system
+ * message, the log becomes ordinary chat turns, and the last message carries
+ * the current state and what to do with the latest action. Everything before
+ * that last message stays the same between turns, so the engine can reuse it.
  */
-export const buildPrompt = (game: Game, task: string, contextTokens: number): Prompt => {
-  const system = systemPrompt(game);
+export const buildPrompt = (game: Game, contextTokens: number): Message[] => {
   const budget = Math.floor((contextTokens - REPLY_TOKENS - 100) * CHARS_PER_TOKEN);
-  const head: string[] = [];
+  const parts = [systemPrompt(game)];
   const chunk = game.story[game.storyPos];
   if (chunk) {
     const following = game.story[game.storyPos + 1] ?? '';
     const room = Math.max(400, Math.floor(budget * 0.3));
-    head.push(`СЮЖЕТ (знаешь только ты):\n${`${chunk} ${following}`.slice(0, room)}`);
+    parts.push(`СЮЖЕТ (знаешь только ты, веди по нему):\n${`${chunk} ${following}`.slice(0, room)}`);
   }
-  const tail: string[] = [`ГЕРОИ:\n${party(game)}`];
-  if (game.facts.length) {
-    tail.push(`ПОМНИ:\n- ${game.facts.join('\n- ')}`);
-  }
-  if (game.places.length > 1) {
-    tail.push(`УЖЕ БЫЛИ: ${game.places.map(x => x.name).slice(-12).join(', ')}`);
-  }
-  if (game.location) {
-    tail.push(`СЕЙЧАС: ${game.location}`);
-  }
-  const fixed = [...head, ...tail].join('\n\n');
-  let left = budget - system.length - fixed.length - task.length - 40;
+  parts.push(`ГЕРОИ:\n${cast(game)}`);
+  const system = parts.join('\n\n');
+  const closing = `(Для мастера.\n${state(game)}\n${turnTask(game)})`;
 
+  let left = budget - system.length - closing.length;
   let start = game.log.length;
   while (start > 0) {
-    const size = line(game.log[start - 1]).length + 1;
+    const size = turn(game.log[start - 1]).content.length + 1;
     if (size > left && game.log.length - start >= 2) {
       break;
     }
@@ -90,23 +119,24 @@ export const buildPrompt = (game: Game, task: string, contextTokens: number): Pr
     const stepped = Math.ceil(start / TRIM_STEP) * TRIM_STEP;
     start = Math.min(stepped, Math.max(start, game.log.length - 2));
   }
-  const recent = game.log.slice(start).map(e => line(e).slice(-Math.max(200, budget / 3)));
 
-  const user = [
-    ...head,
-    recent.length ? `ПОСЛЕДНИЕ СОБЫТИЯ:\n${recent.join('\n')}` : '',
-    ...tail,
-    task,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-  return {system, user};
-};
-
-export const turnTask = (game: Game): string => {
-  if (game.log.length === 0) {
-    return 'Начни приключение: опиши, где находятся герои и что они видят. Добавь @LOC.';
+  // Chat templates want the roles to take turns, beginning with the user.
+  const messages: Message[] = [];
+  const push = (m: Message) => {
+    const last = messages[messages.length - 1];
+    if (last?.role === m.role) {
+      last.content += `\n${m.content}`;
+    } else {
+      messages.push({...m});
+    }
+  };
+  if (game.log[start]?.kind === 'gm' || game.log[start]?.kind === 'say') {
+    push({role: 'user', content: 'Начинаем игру.'});
   }
-  const hero = game.heroes[game.activeHero];
-  return `Продолжи игру. Сейчас действует ${hero.name}.`;
+  for (const entry of game.log.slice(start)) {
+    const m = turn(entry);
+    push({...m, content: m.content.slice(-Math.max(200, Math.floor(budget / 3)))});
+  }
+  push({role: 'user', content: closing});
+  return [{role: 'system', content: system}, ...messages];
 };

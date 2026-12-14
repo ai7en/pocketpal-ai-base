@@ -81,11 +81,14 @@ const RollPanel = observer(({game}: {game: Game}) => {
   };
   return (
     <Card>
-      <Body bold>{hero.name}: {check.reason}, сложность {check.dc}</Body>
-      <Body muted small>Бросьте d20, бонус {b >= 0 ? `+${b}` : b}</Body>
+      <Body bold>{hero.name}: {check.reason}</Body>
+      <Body muted small>Сложность {check.dc}. Бросьте d20, бонус {b >= 0 ? `+${b}` : b}</Body>
       <View style={s.row}>
         <Button main label="Бросить здесь" onPress={() => submit(roll(20))} disabled={dndStore.busy} style={s.grow} />
-        <Field placeholder="Число с кубика" keyboardType="number-pad" value={typed} onChangeText={setTyped} maxLength={2} style={{width: 130}} />
+        <Button label="Без броска" onPress={() => dndStore.skipCheck()} style={s.grow} />
+      </View>
+      <View style={s.row}>
+        <Field placeholder="Число с кубика" keyboardType="number-pad" value={typed} onChangeText={setTyped} maxLength={2} style={s.grow} />
         <Button label="Ввести" onPress={() => manual && submit(manual)} disabled={!manual || dndStore.busy} />
       </View>
     </Card>
@@ -146,16 +149,18 @@ export const GameTab = observer(({game}: {game: Game}) => {
         {asrStore.captureState === 'error' && <Body muted small>Не получилось распознать речь. Проверьте доступ к микрофону и модель.</Body>}
         {dndStore.busy ? (
           <Button label="Остановить" onPress={() => dndStore.stop()} />
-        ) : !game.pending ? (
+        ) : (
           <>
             <Field placeholder={`Что делает ${hero.name}?`} value={text} onChangeText={setText} multiline />
             <View style={s.row}>
               <Button label={recording ? 'Стоп' : 'Голос'} onPress={mic} style={s.grow} />
               <Button main label="Сделать ход" onPress={send} disabled={!text.trim()} style={s.grow} />
-              <Button label={dndStore.error || game.log.length === 0 ? 'Повторить' : 'Дальше'} onPress={() => dndStore.generate()} style={s.grow} />
+              {!game.pending && (
+                <Button label={dndStore.error || game.log.length === 0 ? 'Повторить' : 'Дальше'} onPress={() => dndStore.generate()} style={s.grow} />
+              )}
             </View>
           </>
-        ) : null}
+        )}
       </View>
     </View>
   );

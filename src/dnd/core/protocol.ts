@@ -20,9 +20,13 @@ const ABILITY_WORDS: [string, Ability][] = [
   ['con', 'con'], ['int', 'int'], ['wis', 'wis'], ['cha', 'cha'],
 ];
 
-export const parseAbility = (word: string): Ability => {
+export const parseAbility = (word: string): Ability | null => {
   const w = word.trim().toLowerCase();
-  return ABILITY_WORDS.find(([prefix]) => w.startsWith(prefix))?.[1] ?? 'dex';
+  // "СИЛ|ЛОВ|..." is the model copying the description of the command.
+  if (w.includes('|') || w.includes('/')) {
+    return null;
+  }
+  return ABILITY_WORDS.find(([prefix]) => w.startsWith(prefix))?.[1] ?? null;
 };
 
 const parseLine = (name: string, args: string[]): Command | null => {
@@ -34,10 +38,13 @@ const parseLine = (name: string, args: string[]): Command | null => {
       return a && b ? {type: 'say', speaker: a, text: args.slice(1).join('; ')} : null;
     case 'CHECK':
     case 'ПРОВЕРКА': {
-      const dc = num(c);
-      return a && b
-        ? {type: 'check', hero: a, ability: parseAbility(b), dc: dc || 12, reason: d || 'проверка'}
-        : null;
+      const ability = parseAbility(b);
+      if (!a || !ability) {
+        return null;
+      }
+      const dc = /^\d{1,2}$/.test(c) ? Number(c) : 12;
+      const reason = d && !/сложност|что провер|\d/i.test(d) ? d : 'проверка';
+      return {type: 'check', hero: a, ability, dc: Math.min(20, Math.max(5, dc)), reason};
     }
     case 'HP':
     case 'ЗДОРОВЬЕ':

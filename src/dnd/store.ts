@@ -3,7 +3,8 @@ import {makeAutoObservable, observable, runInAction} from 'mobx';
 
 import {modelStore} from '../store';
 import {addEntry, applyReply, applyRoll, newGame} from './core/engine';
-import {buildPrompt, REPLY_TOKENS, turnTask} from './core/prompt';
+import {buildPrompt, REPLY_TOKENS} from './core/prompt';
+import type {Message} from './core/prompt';
 import {visibleText} from './core/protocol';
 import {MAX_PLAYERS, newHero} from './core/rules';
 import {chunkStory} from './core/story';
@@ -163,13 +164,21 @@ class DndStore {
 
   send(text: string): void {
     const game = this.game;
-    if (!game || this.busy || game.pending || !text.trim()) {
+    if (!game || this.busy || !text.trim()) {
       return;
     }
     const hero = game.heroes[game.activeHero];
-    this.game = addEntry(game, 'player', hero.name, text.trim());
+    // Answering in words instead of rolling drops the requested check.
+    this.game = addEntry({...game, pending: null}, 'player', hero.name, text.trim());
     this.save();
     this.generate();
+  }
+
+  skipCheck(): void {
+    if (this.game?.pending && !this.busy) {
+      this.game = {...this.game, pending: null};
+      this.save();
+    }
   }
 
   submitRoll(die: number): void {
@@ -202,8 +211,7 @@ class DndStore {
 
   /** One completion on the loaded model; null when there is no model. */
   private async complete(
-    system: string,
-    user: string,
+    messages: Message[],
     maxTokens: number,
     onText?: (text: string) => void,
   ): Promise<string | null> {
@@ -226,13 +234,10 @@ class DndStore {
       let partial = '';
       const result = await lease.engine.completion(
         {
-          messages: [
-            {role: 'system', content: system},
-            {role: 'user', content: user},
-          ],
-          temperature: 0.8,
+          messages,
+          temperature: 0.7,
           top_p: 0.95,
-          penalty_repeat: 1.1,
+          penalty_repeat: 1.05,
           n_predict: maxTokens,
           stop: ['</s>', ...(modelStore.activeModel?.stopWords ?? [])],
           // As the chat does: the model's own template (Gemma 4 needs it),
@@ -281,8 +286,8 @@ class DndStore {
     this.streaming = '';
     stopSpeaking();
     try {
-      const prompt = buildPrompt(game, turnTask(game), this.contextSize());
-      const reply = await this.complete(prompt.system, prompt.user, REPLY_TOKENS, partial => {
+      const messages = buildPrompt(game, this.contextSize());
+      const reply = await this.complete(messages, REPLY_TOKENS, partial => {
         if (session === this.session) {
           runInAction(() => {
             this.streaming = visibleText(partial);
@@ -350,8 +355,10 @@ class DndStore {
     this.writingFor = id;
     try {
       const text = await this.complete(
-        'Ты помогаешь создать героя фэнтезийной игры. Отвечай по-русски, только текстом истории.',
-        `Придумай историю героя в 3 предложениях: откуда он, чего хочет, чего боится. Имя: ${hero.name}. Раса: ${hero.race}. Класс: ${hero.heroClass}. Приключение: ${this.story[0]?.slice(0, 500) ?? this.title}`,
+        [
+          {role: 'system', content: 'Ты помогаешь создать героя фэнтезийной игры. Отвечай по-русски, только текстом истории.'},
+          {role: 'user', content: `Придумай историю героя в 3 предложениях: откуда он, чего хочет, чего боится. Имя: ${hero.name}. Раса: ${hero.race}. Класс: ${hero.heroClass}. Приключение: ${this.story[0]?.slice(0, 500) ?? this.title}`},
+        ],
         350,
       );
       if (session !== this.session) {
