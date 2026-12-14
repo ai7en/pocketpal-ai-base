@@ -1,0 +1,31 @@
+name: DnD checks
+
+on:
+  push:
+    branches: [dnd-master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dnd-check-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.0'
+          cache: 'yarn'
+      - run: npm install -g yarn
+      - run: yarn install --frozen-lockfile
+      - name: Restore enriched-markdown native assets
+        run: INIT_CWD="$GITHUB_WORKSPACE" node node_modules/react-native-enriched-markdown/postinstall.mjs
+      - name: Type check
+        shell: bash
+        run: |
+          yarn -s typecheck 2>&1 | tee check.log || { grep -m8 'error' check.log | while read -r line; do echo "::error::$line"; done; exit 1; }
+      - name: Game tests
+        run: yarn jest src/dnd --coverage=false
