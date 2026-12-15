@@ -120,3 +120,16 @@ describe('world', () => {
     }
   });
 });
+
+describe('story piece', () => {
+  it('stays put between moves so that the request start is stable', () => {
+    const story = ['Лес и тропа.', 'Подвал мельницы и крысы.', 'Часовня и колокол.'];
+    let game = newGame('t', 'normal', 'fair', party(), story);
+    game = {...game, turn: 1, storyMoved: 0};
+    const moved = applyReply(game, 'Колокол звонит в часовне.\n@LOC Часовня');
+    expect(moved.storyPos).toBe(game.storyPos);
+    const later = applyReply({...game, turn: 4}, 'Колокол звонит в часовне.\n@LOC Часовня');
+    expect(later.storyPos).toBe(2);
+    expect(later.storyMoved).toBe(4);
+  });
+});

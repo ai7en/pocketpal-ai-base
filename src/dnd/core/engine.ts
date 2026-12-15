@@ -11,6 +11,9 @@ import {meetNpc, noticeNpcs, parseAttitude, parseTier} from './world';
 
 export {addEntry};
 
+/** Turns between two moves of the story piece shown to the master. */
+const STORY_EVERY = 4;
+
 export const newGame = (
   title: string,
   difficulty: Difficulty,
@@ -245,7 +248,12 @@ export const applyReply = (game: Game, raw: string): Game => {
   }
   next = {...next, heroes, npcs: noticeNpcs(next.npcs ?? [], narration)};
   const query = `${next.location} ${narration}`;
-  next = {...next, storyPos: findChunk(next.story, query, next.storyPos)};
+  // The piece of the story sits in the start of the request, so moving it
+  // makes the engine read everything again. Let it move only now and then.
+  if (next.turn - (next.storyMoved ?? -STORY_EVERY) >= STORY_EVERY) {
+    const pos = findChunk(next.story, query, next.storyPos);
+    next = pos === next.storyPos ? next : {...next, storyPos: pos, storyMoved: next.turn};
+  }
   if (next.pending || !next.acted || next.log.length === game.log.length) {
     return next;
   }

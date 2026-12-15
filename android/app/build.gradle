@@ -93,6 +93,8 @@ android {
         ndk {
             abiFilters(*(project.findProperty("appAbis") ?: "arm64-v8a,x86_64").split(","))
         }
+        // Strings of libraries in other languages are not needed.
+        resConfigs "en", "ru"
     }
     externalNativeBuild {
         cmake {

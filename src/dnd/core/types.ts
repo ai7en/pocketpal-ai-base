@@ -122,6 +122,8 @@ export interface Game {
   /** The user's own instructions for the master, cut into pieces. */
   guide?: string[];
   storyPos: number;
+  /** Turn of the last move of storyPos. */
+  storyMoved?: number;
   /** Short records of past events, kept apart from the dialogue. */
   chronicle?: {from: number; to: number; text: string}[];
   length?: Length;

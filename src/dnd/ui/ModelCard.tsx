@@ -6,12 +6,12 @@ import DeviceInfo from 'react-native-device-info';
 import {fetchGGUFSpecs, fetchModelFilesDetails} from '../../api/hf';
 import {urls} from '../../config/urls';
 import {modelStore} from '../../store';
-import {ModelType} from '../../utils/types';
+import {CacheType, ModelType} from '../../utils/types';
 import type {HuggingFaceModel, Model} from '../../utils/types';
 import {modelId, MODELS, recommendModel} from '../core/models';
 import type {DndModel} from '../core/models';
 import {dndStore} from '../store';
-import {Body, Button, Card, Title} from './components';
+import {Body, Button, Card, Chips, Title} from './components';
 
 const download = async ({repo, file}: DndModel) => {
   const files = await fetchModelFilesDetails(repo);
@@ -40,12 +40,33 @@ const download = async ({repo, file}: DndModel) => {
   await modelStore.downloadHFModel(hfModel, modelFile);
 };
 
-const load = (model: Model) => {
+/** Compressed memory needs flash attention; set before the model is loaded. */
+const setCache = (compact: boolean) => {
+  modelStore.setFlashAttnType(compact ? 'on' : 'off');
+  if (compact) {
+    modelStore.setCacheTypeK(CacheType.Q8_0);
+    modelStore.setCacheTypeV(CacheType.Q8_0);
+  }
+};
+
+const load = async (model: Model) => {
   // The game needs more room than the chat default of 2048 tokens.
   if (modelStore.contextInitParams.n_ctx < 4096) {
     modelStore.setNContext(4096);
   }
-  return modelStore.selectModel(model);
+  setCache(dndStore.compactCache);
+  try {
+    return await modelStore.selectModel(model);
+  } catch (error) {
+    // A phone that cannot do it the compressed way still gets to play.
+    if (!dndStore.compactCache) {
+      throw error;
+    }
+    dndStore.setSetup({compactCache: false});
+    setCache(false);
+    Alert.alert('Сжатая память не подошла', 'Телефон не смог загрузить модель со сжатой памятью. Пробую обычную.');
+    return modelStore.selectModel(model);
+  }
 };
 
 const attempt = async (work: () => Promise<unknown>) => {
@@ -138,6 +159,19 @@ export const ModelCard = observer(({expanded}: {expanded?: boolean}) => {
           <Body muted small>Как выбирать: память решает, запустится ли модель, а процессор решает, как быстро она пишет.</Body>
           <Body muted small>Snapdragon 7 и 8, Dimensity 8000 и 9000: берите совет по памяти. Snapdragon 4 и 6, Helio, Unisoc: лучше на ступень легче.</Body>
           <Body muted small>Перед игрой закройте другие приложения и выключите энергосбережение. Скачивайте по Wi-Fi.</Body>
+          <Body accent small bold>Память диалога</Body>
+          <Chips
+            options={[{id: 'on', label: 'Сжатая'}, {id: 'off', label: 'Обычная'}]}
+            value={dndStore.compactCache ? 'on' : 'off'}
+            onChange={id => dndStore.setSetup({compactCache: id === 'on'})}
+          />
+          <Body muted small>Сжатая занимает почти вдвое меньше памяти, реже вылетает на слабых телефонах. Применится при следующей загрузке модели.</Body>
+          <Body accent small bold>Потоки процессора: {modelStore.contextInitParams.n_threads}</Body>
+          <View style={{flexDirection: 'row', gap: 8}}>
+            <Button label="Меньше" onPress={() => modelStore.setNThreads(Math.max(1, modelStore.contextInitParams.n_threads - 1))} />
+            <Button label="Больше" onPress={() => modelStore.setNThreads(Math.min(12, modelStore.contextInitParams.n_threads + 1))} />
+          </View>
+          <Body muted small>Подобрано автоматически по быстрым ядрам. Если ответы медленные или телефон сильно греется, попробуйте на один поток меньше. Применится при следующей загрузке модели.</Body>
           {others.map(m => (
             <Button key={m.id} label={active?.id === m.id ? `${m.name} (загружена)` : `Загрузить ${m.name}`} onPress={() => attempt(() => load(m))} disabled={active?.id === m.id} />
           ))}

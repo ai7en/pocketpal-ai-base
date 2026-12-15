@@ -41,6 +41,9 @@ export interface Rolling {
 }
 
 const FILE = `${RNFS.DocumentDirectoryPath}/dnd-save.json`;
+/** The journal, one entry per line: a turn adds a line instead of rewriting all. */
+const LOG_FILE = `${RNFS.DocumentDirectoryPath}/dnd-log.jsonl`;
+const lines = (log: Game['log']): string => log.map(e => JSON.stringify(e)).join('\n') + (log.length ? '\n' : '');
 
 class DndStore {
   game: Game | null = null;
@@ -63,6 +66,8 @@ class DndStore {
   ambience: Ambience = 'none';
   passPhone = false;
   textScale = 1;
+  /** The game's memory of the conversation is stored compressed. */
+  compactCache = true;
   /** The die on screen right now, if any. */
   rolling: Rolling | null = null;
   /** Show "where we stopped" after a game is brought back. */
@@ -95,10 +100,13 @@ class DndStore {
   private session = 0;
   /** A game is being put aside or opened; a second tap must wait. */
   private moving = false;
+  /** Journal entries already in the log file; -1 when the file must be rewritten. */
+  private logSaved = -1;
+  private lastLogId = -1;
   private lease: {abort(): void} | null = null;
 
   constructor() {
-    makeAutoObservable<DndStore, 'saving' | 'session' | 'moving' | 'lease'>(this, {
+    makeAutoObservable<DndStore, 'saving' | 'session' | 'moving' | 'lease' | 'logSaved' | 'lastLogId'>(this, {
       game: observable.ref,
       heroes: observable.ref,
       story: observable.ref,
@@ -106,6 +114,8 @@ class DndStore {
       saving: false,
       session: false,
       moving: false,
+      logSaved: false,
+      lastLogId: false,
       lease: false,
     });
   }
@@ -117,8 +127,24 @@ class DndStore {
     try {
       if (await RNFS.exists(FILE)) {
         const data = JSON.parse(await RNFS.readFile(FILE, 'utf8'));
+        let logSaved = -1;
+        // A newer save keeps the journal in its own file; an older one inside.
+        if (data.game && typeof data.logCount === 'number') {
+          try {
+            const text = (await RNFS.exists(LOG_FILE)) ? await RNFS.readFile(LOG_FILE, 'utf8') : '';
+            const rows = text.split('\n').filter(Boolean);
+            data.game.log = rows.slice(0, data.logCount).map(row => JSON.parse(row));
+            // Anything else in the file is left over from a save that was cut short.
+            logSaved = rows.length === data.logCount ? data.logCount : -1;
+          } catch (error) {
+            console.warn('[dnd] could not read the journal', error);
+            data.game.log = data.game.log ?? [];
+          }
+        }
         runInAction(() => {
           this.restore(data);
+          this.logSaved = logSaved;
+          this.lastLogId = this.game?.log[this.game.log.length - 1]?.id ?? -1;
           this.themeId = data.themeId ?? this.themeId;
           this.voiceOn = data.voiceOn ?? this.voiceOn;
           this.chronicleOn = data.chronicleOn ?? this.chronicleOn;
@@ -127,6 +153,7 @@ class DndStore {
           this.passPhone = data.passPhone ?? this.passPhone;
           this.ambience = data.ambience ?? this.ambience;
           this.textScale = data.textScale ?? this.textScale;
+          this.compactCache = data.compactCache ?? this.compactCache;
           this.recap = !!this.game?.chronicle?.length;
         });
         setAmbience(this.ambience);
@@ -161,6 +188,8 @@ class DndStore {
   }
 
   private restore(data: Partial<ReturnType<DndStore['snapshot']>>): void {
+    // Ids restart with every game, so the old journal file is no use to this one.
+    this.logSaved = -1;
     this.game = data.game ?? null;
     this.heroes = data.heroes ?? [];
     this.title = data.title ?? DEFAULT_TITLE;
@@ -175,8 +204,12 @@ class DndStore {
   }
 
   save(): void {
+    const game = this.game;
+    const log = game?.log ?? [];
     const data = JSON.stringify({
       ...this.snapshot(),
+      game: game && {...game, log: []},
+      logCount: log.length,
       themeId: this.themeId,
       voiceOn: this.voiceOn,
       chronicleOn: this.chronicleOn,
@@ -185,10 +218,22 @@ class DndStore {
       passPhone: this.passPhone,
       ambience: this.ambience,
       textScale: this.textScale,
+      compactCache: this.compactCache,
     });
     // Write beside the save and rename, so a killed app keeps the old one.
     this.saving = this.saving
       .then(async () => {
+        // The journal first: a cut-short save then only leaves extra lines,
+        // which the next start ignores.
+        const saved = this.logSaved;
+        const same = saved >= 0 && saved <= log.length && (saved === 0 || log[saved - 1].id === this.lastLogId);
+        if (!same) {
+          await RNFS.writeFile(LOG_FILE, lines(log), 'utf8');
+        } else if (saved < log.length) {
+          await RNFS.appendFile(LOG_FILE, lines(log.slice(saved)), 'utf8');
+        }
+        this.logSaved = log.length;
+        this.lastLogId = log[log.length - 1]?.id ?? -1;
         await RNFS.writeFile(`${FILE}.tmp`, data, 'utf8');
         if (await RNFS.exists(FILE)) {
           await RNFS.unlink(FILE);
@@ -203,7 +248,7 @@ class DndStore {
       Pick<
         DndStore,
         | 'title' | 'difficulty' | 'loyalty' | 'themeId' | 'voiceOn' | 'chronicleOn'
-        | 'length' | 'tone' | 'narrator' | 'soundsOn' | 'passPhone' | 'ambience' | 'textScale'
+        | 'length' | 'tone' | 'narrator' | 'soundsOn' | 'passPhone' | 'ambience' | 'textScale' | 'compactCache'
       >
     >,
   ): void {
@@ -754,7 +799,10 @@ class DndStore {
         const seconds = ((t.prompt_ms ?? 0) + (t.predicted_ms ?? 0)) / 1000;
         runInAction(() => {
           this.tokensPerSecond = t.predicted_per_second!;
-          const reused = t.cache_n === undefined ? '' : `, повторно использовано ${t.cache_n} токенов`;
+          const reused =
+            t.cache_n === undefined
+              ? ''
+              : `, из кэша ${t.cache_n} из ${t.cache_n + (t.prompt_n ?? 0)} токенов запроса`;
           this.speed = `${t.predicted_per_second!.toFixed(1)} ток/с, ответ за ${Math.round(seconds)} с${reused}`;
         });
       }
