@@ -12,7 +12,7 @@ import {useVoiceCapture} from '../../hooks/useVoiceCapture';
 import {asrStore} from '../../store';
 import {canRest} from '../core/actions';
 import {inCombat} from '../core/combat';
-import {parseManualRoll, roll} from '../core/dice';
+import {parseManualRoll} from '../core/dice';
 import {bonus} from '../core/rules';
 import type {Game, LogEntry} from '../core/types';
 import {dndStore} from '../store';
@@ -88,9 +88,9 @@ const RollPanel = observer(({game}: {game: Game}) => {
   }
   const b = bonus(hero, check.ability);
   const manual = parseManualRoll(typed, 20);
-  const submit = (die: number, real = false) => {
+  const throwIt = (real?: number) => {
     setTyped('');
-    dndStore.submitRoll(die, real);
+    dndStore.throwDie(20, `${hero.name}: ${check.reason}`, v => dndStore.submitRoll(v, real !== undefined), real, {bonus: b, dc: check.dc});
   };
   return (
     <Card>
@@ -99,15 +99,12 @@ const RollPanel = observer(({game}: {game: Game}) => {
       <Button
         main
         label="Бросить здесь"
-        onPress={() => {
-          dndStore.rattle();
-          submit(roll(20));
-        }}
-        disabled={dndStore.busy}
+        onPress={() => throwIt()}
+        disabled={dndStore.busy || !!dndStore.rolling}
       />
       <View style={s.row}>
         <Field placeholder="Число с кубика" keyboardType="number-pad" value={typed} onChangeText={setTyped} maxLength={2} style={s.grow} />
-        <Button label="Ввести" onPress={() => manual && submit(manual, true)} disabled={!manual || dndStore.busy} />
+        <Button label="Ввести" onPress={() => manual && throwIt(manual)} disabled={!manual || dndStore.busy || !!dndStore.rolling} />
       </View>
     </Card>
   );

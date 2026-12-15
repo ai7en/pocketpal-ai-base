@@ -8,6 +8,7 @@ import {KeyboardAvoidingView} from 'react-native-keyboard-controller';
 import {acquireKeepAwake} from '../../utils/keepAwake';
 import {dndStore} from '../store';
 import {Body, Button, s, Title, usePalette} from './components';
+import {DiceOverlay} from './DiceOverlay';
 import {GameTab} from './GameTab';
 import {HeroCard} from './HeroCard';
 import {MapTab} from './MapTab';
@@ -70,6 +71,7 @@ export const GameMasterScreen = observer(() => {
           </View>
         </>
       )}
+      <DiceOverlay />
     </KeyboardAvoidingView>
   );
 });

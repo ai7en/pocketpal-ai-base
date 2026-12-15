@@ -4,7 +4,7 @@ import {observer} from 'mobx-react';
 
 import {skillsLeft} from '../core/actions';
 import {attackBonus} from '../core/combat';
-import {parseManualRoll, roll} from '../core/dice';
+import {parseManualRoll} from '../core/dice';
 import {consumable, TIERS} from '../core/skills';
 import type {Skill} from '../core/skills';
 import type {Game} from '../core/types';
@@ -27,23 +27,19 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
   const bonus = attackBonus(hero);
   const disabled = dndStore.busy || hero.hp <= 0 || (!!typed && !manual);
 
-  const real = !!manual;
-  /** The number from a real die, or a throw in the app. */
-  const die = () => {
-    if (manual) {
-      setTyped('');
-      return manual;
-    }
-    dndStore.rattle();
-    return roll(20);
+  const real = manual ?? undefined;
+  const throwAt = (what: string, apply: (value: number) => void) => {
+    setTyped('');
+    dndStore.throwDie(20, `${hero.name}: ${what}`, apply, real, {bonus, dc: TIERS[enemy.tier].armor});
   };
-  const cast = (skill: Skill) =>
-    dndStore.castSkill(
-      hero.id,
-      skill.id,
-      {enemyId: enemy.id, heroId: patient || hero.id, die: skill.kind === 'strike' ? die() : undefined},
-      skill.kind === 'strike' && real,
-    );
+  const cast = (skill: Skill) => {
+    const target = {enemyId: enemy.id, heroId: patient || hero.id};
+    if (skill.kind === 'strike') {
+      throwAt(`${skill.name}, цель: ${enemy.name}`, v => dndStore.castSkill(hero.id, skill.id, {...target, die: v}, real !== undefined));
+    } else {
+      dndStore.castSkill(hero.id, skill.id, target);
+    }
+  };
   const heals = skillsLeft(hero).some(x => x.skill.kind === 'heal' && !x.skill.self && x.left);
 
   return (
@@ -61,7 +57,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
         <Chips options={foes.map(f => ({id: String(f.id), label: f.name}))} value={String(enemy.id)} onChange={id => setTarget(Number(id))} />
       )}
       <Field placeholder="Число с настоящего d20 (можно не заполнять)" keyboardType="number-pad" value={typed} onChangeText={setTyped} maxLength={2} />
-      <Button main label={`Атаковать (d20 ${bonus >= 0 ? '+' : ''}${bonus})`} onPress={() => dndStore.attack(enemy.id, die(), real)} disabled={disabled} />
+      <Button main label={`Атаковать (d20 ${bonus >= 0 ? '+' : ''}${bonus})`} onPress={() => throwAt(`атака, цель: ${enemy.name}`, v => dndStore.attack(enemy.id, v, real !== undefined))} disabled={disabled || !!dndStore.rolling} />
       {heals && (
         <>
           <Body muted small>Кого лечить</Body>
@@ -70,7 +66,7 @@ export const CombatPanel = observer(({game}: {game: Game}) => {
       )}
       <View style={s.wrap}>
         {skillsLeft(hero).map(({skill, left}) => (
-          <Button key={skill.id} label={`${skill.name} (${left})`} onPress={() => cast(skill)} disabled={disabled || !left} style={s.grow} />
+          <Button key={skill.id} label={`${skill.name} (${left})`} onPress={() => cast(skill)} disabled={disabled || !left || !!dndStore.rolling} style={s.grow} />
         ))}
         {hero.items.map((item, i) =>
           consumable(item) ? (

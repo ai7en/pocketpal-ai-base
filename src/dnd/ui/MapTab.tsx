@@ -3,7 +3,7 @@ import {Pressable, ScrollView, View} from 'react-native';
 import {observer} from 'mobx-react';
 
 import {inCombat} from '../core/combat';
-import {DICE, roll} from '../core/dice';
+import {DICE} from '../core/dice';
 import type {Game, Place} from '../core/types';
 import {dndStore} from '../store';
 import {Body, Button, Card, Chips, Field, Portrait, s, Title, usePalette} from './components';
@@ -80,8 +80,7 @@ export const MapTab = observer(({game, onGo}: {game: Game; onGo: () => void}) =>
           value={die}
           onChange={id => {
             setDie(id);
-            dndStore.rattle();
-            setValue(roll(Number(id)));
+            dndStore.throwDie(Number(id), `Свободный бросок d${id}`, v => setValue(v));
           }}
         />
         <Body accent bold>{value === null ? 'Нажмите на кубик' : `d${die}: выпало ${value}`}</Body>

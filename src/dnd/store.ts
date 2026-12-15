@@ -18,12 +18,27 @@ import {MAX_PLAYERS, newHero} from './core/rules';
 import {chunkStory} from './core/story';
 import type {Ability, Difficulty, Game, Hero, Length, Loyalty, Plan, Tone} from './core/types';
 import {addAnalysis, analysisParts, analysisPrompt, emptyPlan, exportText, isRepeat, markRealDie} from './core/world';
+import {roll} from './core/dice';
 import {diceFeedback, setAmbience} from './effects';
 import type {Ambience} from './effects';
 import type {ThemeId} from './ui/theme';
 import {DEFAULT_NARRATOR, speakEntries, stopSpeaking} from './voice';
 
 const DEFAULT_TITLE = 'Новое приключение';
+
+/** How long the die tumbles, and how long the result stays on screen. */
+export const TUMBLE_MS = 1300;
+const HOLD_MS = 1500;
+
+export interface Rolling {
+  id: number;
+  sides: number;
+  value: number;
+  label: string;
+  bonus?: number;
+  dc?: number;
+  real: boolean;
+}
 
 const FILE = `${RNFS.DocumentDirectoryPath}/dnd-save.json`;
 
@@ -48,6 +63,8 @@ class DndStore {
   ambience: Ambience = 'none';
   passPhone = false;
   textScale = 1;
+  /** The die on screen right now, if any. */
+  rolling: Rolling | null = null;
   /** Show "where we stopped" after a game is brought back. */
   recap = false;
   /** The epilogue is being written. */
@@ -297,7 +314,7 @@ class DndStore {
   send(text: string): void {
     const game = this.game;
     // A requested roll has to be made before anyone moves on.
-    if (!game || this.busy || game.pending || !text.trim()) {
+    if (!game || this.busy || this.rolling || game.pending || !text.trim()) {
       return;
     }
     const hero = game.heroes[game.activeHero];
@@ -449,6 +466,40 @@ class DndStore {
 
   rattle(): void {
     diceFeedback(this.soundsOn);
+  }
+
+  /**
+   * Throws a die in front of the players. The result is known at once but
+   * enters the game only when the die has stopped. A number read from a real
+   * die is shown without the tumble.
+   */
+  throwDie(
+    sides: number,
+    label: string,
+    apply: (value: number) => void,
+    real?: number,
+    extra?: {bonus?: number; dc?: number},
+  ): void {
+    if (this.rolling) {
+      return;
+    }
+    const value = real ?? roll(sides);
+    const id = Date.now();
+    this.rolling = {id, sides, value, label, real: real !== undefined, ...extra};
+    if (real === undefined) {
+      this.rattle();
+    }
+    const wait = real === undefined ? TUMBLE_MS + 100 : 300;
+    setTimeout(() => {
+      apply(value);
+      setTimeout(() => {
+        runInAction(() => {
+          if (this.rolling?.id === id) {
+            this.rolling = null;
+          }
+        });
+      }, HOLD_MS);
+    }, wait);
   }
 
   async ask(question: string): Promise<void> {
